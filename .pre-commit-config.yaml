@@ -17,6 +17,19 @@ repos:
         pass_filenames: false
         types: [python]
 
+  # Credentials (TorBox keys, GitHub tokens) live outside the tree, never in a
+  # commit. `.git/hooks/pre-commit` runs the same script for clones without
+  # pre-commit installed.
+  - repo: local
+    hooks:
+      - id: no-secrets
+        name: no secrets
+        description: Block staged credential files and token-shaped strings
+        entry: scripts/check_no_secrets.sh
+        language: script
+        pass_filenames: false
+        always_run: true
+
   - repo: local
     hooks:
       - id: pytest-quick
