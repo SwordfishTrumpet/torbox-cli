@@ -222,11 +222,17 @@ resolution-markers = [
         ["--version", "1.6.0rc1"],
         ["--version", "1.6.0.post1"],
         ["--version", "1!1.6.0"],
+        # `dev0` and `post0` are zero-valued, which a truthiness test misses (#94).
+        ["--version", "1.6.0.dev0"],
+        ["--version", "1.6.0.post0"],
         ["--version", "1.6.0", "--sha256", "not-a-sha"],
         ["--version", "1.6.0", "--sha256", "a" * 63],
         ["--version", "1.6.0", "--python", ""],
         ["--version", "1.6.0", "--python", '3.12"\nsystem("id")'],
         ["--version", "1.6.0", "--python", "three.twelve"],
+        # A leading zero names no Homebrew formula (#95).
+        ["--version", "1.6.0", "--python", "3.012"],
+        ["--version", "1.6.0", "--python", "03.012"],
     ],
 )
 def test_main_rejects_unsafe_or_impossible_values(argv: list[str]) -> None:

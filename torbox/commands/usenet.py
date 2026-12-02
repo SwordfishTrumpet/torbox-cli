@@ -18,7 +18,9 @@ from torbox.commands._helpers import (
     confirm_destructive,
     dry_run_guard,
     handle_errors,
+    joined_hash_query,
     print_json_envelope,
+    split_hashes,
     validate_operation,
 )
 from torbox.formatters import print_dict_panel, print_panel, print_table
@@ -441,13 +443,16 @@ def checkcached(
 ) -> None:
     _set_auto_retry(ctx, auto_retry)
     client = _get_client(ctx)
+    hashes = split_hashes(hashes)
     params: dict[str, str | int] = {}
     if format:
         params["format"] = format
     if list_files:
         params["list_files"] = 1
     if get:
-        params["hash"] = ",".join(hashes)
+        # The GET form has a URL limit like the other two commands; without the
+        # guard a large list failed inside httpx with no message (#100).
+        params["hash"] = joined_hash_query(hashes, "usenet checkcached")
         data: dict[str, Any] = client.get("/usenet/checkcached", params=params)
     else:
         data = client.post(

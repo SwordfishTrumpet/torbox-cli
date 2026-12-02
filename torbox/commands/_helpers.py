@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 from typing import Any, cast
+from urllib.parse import quote
 
 import typer
 from typer import Context
@@ -197,6 +198,17 @@ def confirm_destructive(operation: str, resource: str, id: int, yes: bool) -> bo
     return answer in {"y", "yes"}
 
 
+def split_hashes(hashes: list[str]) -> list[str]:
+    """Split comma-separated hash arguments into individual hashes (#91).
+
+    The documented example is `torbox webdl checkcached a1b2c3d4,e5f6`: one
+    argument holding two hashes. The old GET form joined the list with commas
+    again and happened to work, while the POST form sent the pair as one
+    malformed hash, so the second hash was never checked.
+    """
+    return [part.strip() for item in hashes for part in item.split(",") if part.strip()]
+
+
 # Nginx ships `large_client_header_buffers 4 8k` by default and httpx refuses a
 # URL past 65536 bytes, so a GET query has to stay well under 8 KiB to work
 # behind a typical edge (issue #83).
@@ -211,11 +223,15 @@ def joined_hash_query(hashes: list[str], command: str) -> str:
     error named neither the cause nor the fix.
     """
     query = ",".join(hashes)
-    if len(query) > MAX_HASH_GET_QUERY_BYTES:
+    # Measure the query as it goes on the wire: httpx percent-encodes each
+    # comma as `%2C`, so counting the raw separators under-reported a 240-hash
+    # request by more than 500 bytes and it still crossed an 8 KiB limit (#105).
+    encoded = quote(query, safe="")
+    if len(encoded) > MAX_HASH_GET_QUERY_BYTES:
         raise ValidationError(
-            f"--get with {len(hashes)} hashes builds a {len(query)}-byte query, "
-            f"over the {MAX_HASH_GET_QUERY_BYTES}-byte GET limit; drop --get to "
-            f"send them by POST ({command})"
+            f"--get with {len(hashes)} hashes builds a {len(encoded)}-byte "
+            f"encoded query, over the {MAX_HASH_GET_QUERY_BYTES}-byte GET limit; "
+            f"drop --get to send them by POST ({command})"
         )
     return query
 

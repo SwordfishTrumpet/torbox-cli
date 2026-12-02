@@ -20,6 +20,7 @@ from torbox.commands._helpers import (
     handle_errors,
     joined_hash_query,
     print_json_envelope,
+    split_hashes,
     validate_operation,
 )
 from torbox.formatters import print_dict_panel, print_panel, print_table
@@ -409,6 +410,7 @@ def checkcached(
 ) -> None:
     _set_auto_retry(ctx, auto_retry)
     client = _get_client(ctx)
+    hashes = split_hashes(hashes)
     params: dict[str, str | int] = {}
     if format:
         params["format"] = format
@@ -429,5 +431,14 @@ def checkcached(
         item = data.get("data") if isinstance(data, dict) else data
         if isinstance(item, dict):
             print_dict_panel(item, "Cache Status")
+        elif isinstance(item, builtins.list) and item:
+            # `--format list` returns one row per hash. Reporting only
+            # "Cache check completed." hid the answer the command exists for
+            # (#106); the JSON path always carried it.
+            rows = [row for row in item if isinstance(row, dict)]
+            if rows:
+                print_table(rows, "Cache Status")
+            else:
+                print_panel("Cache check completed.", "Check Cached")
         else:
             print_panel("Cache check completed.", "Check Cached")

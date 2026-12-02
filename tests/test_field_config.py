@@ -483,3 +483,143 @@ def test_flat_keys_before_the_first_section_still_apply(
         == "work-key"
     )
     _clear_torbox_env()
+
+
+def test_a_section_header_with_a_trailing_comment_is_still_a_section(
+    tmp_path: Any, monkeypatch: Any
+) -> None:
+    """Issue #90: one commented header made the whole file read as flat dotenv.
+
+    The section detector required nothing but whitespace after `]`, while
+    configparser accepts `[work]  # work account`. A file whose only header
+    carried a comment was therefore read with python-dotenv, which ignores
+    headers and keeps the last duplicate key: every profile collapsed onto the
+    last one's API key.
+    """
+    for name in ("TORBOX_API_KEY", "TORBOX_PROFILE"):
+        monkeypatch.delenv(name, raising=False)
+    config_file = tmp_path / "commented.env"
+    config_file.write_text(
+        "[work]  # work account\n"
+        "TORBOX_API_KEY=work-key\n"
+        "[home]  # home account\n"
+        "TORBOX_API_KEY=home-key\n",
+        encoding="utf-8",
+    )
+    config_file.chmod(0o600)
+    cfg = load_config(config_path=str(config_file), profile="work")
+    assert cfg["api_key"] == "work-key"
+
+
+def test_a_key_containing_a_percent_sign_is_opaque(
+    tmp_path: Any, monkeypatch: Any
+) -> None:
+    """Issue #108: configparser interpolation turned the key into a template.
+
+    A profile value holding `%` raised a substitution error whose message
+    quoted the raw key, so a configuration failure printed the credential into
+    stderr, a CI log, or a pasted bug report.
+    """
+    for name in ("TORBOX_API_KEY", "TORBOX_PROFILE"):
+        monkeypatch.delenv(name, raising=False)
+    config_file = tmp_path / "percent.env"
+    config_file.write_text(
+        "[work]\nTORBOX_API_KEY=tb_percent%(value)s\n", encoding="utf-8"
+    )
+    config_file.chmod(0o600)
+    cfg = load_config(config_path=str(config_file), profile="work")
+    assert cfg["api_key"] == "tb_percent%(value)s"
+
+
+def test_a_bad_config_error_does_not_quote_a_key_value(
+    tmp_path: Any, monkeypatch: Any
+) -> None:
+    """Whatever the failure, the configuration error text carries no key value."""
+    for name in ("TORBOX_API_KEY", "TORBOX_PROFILE"):
+        monkeypatch.delenv(name, raising=False)
+    config_file = tmp_path / "bad.env"
+    config_file.write_text(
+        "[work]\nTORBOX_API_KEY=tb_marker_value\nTORBOX_TIMEOUT=not_a_number\n",
+        encoding="utf-8",
+    )
+    config_file.chmod(0o600)
+    with pytest.raises(Exception) as excinfo:
+        load_config(config_path=str(config_file), profile="work")
+    assert "tb_marker_value" not in str(excinfo.value)
+
+
+def test_config_doctor_survives_the_error_it_is_asked_to_diagnose(
+    monkeypatch: Any, tmp_path: Path
+) -> None:
+    """Issue #96: doctor died with the same error it tells users to diagnose.
+
+    Every command's advice for a configuration failure is `torbox config
+    doctor`, so doctor failing on the same bad value left no way to see which
+    source supplied it.
+    """
+    _clear_torbox_env()
+    monkeypatch.chdir(tmp_path)
+    bad = tmp_path / "bad.env"
+    bad.write_text("TORBOX_TIMEOUT=not_a_number\n", encoding="utf-8")
+    bad.chmod(0o600)
+
+    from typer.testing import CliRunner
+
+    from torbox.cli import app
+
+    result = CliRunner().invoke(app, ["--config", str(bad), "config", "doctor"])
+    assert result.exit_code == 1
+    text = result.output
+    assert "Config Resolution Order" in text, "doctor printed no diagnostic"
+    assert "Custom --config" in text
+    assert "TORBOX_TIMEOUT must be an integer" in text
+    assert "config doctor" in text
+
+
+def test_config_doctor_reports_a_config_failure_as_json(
+    monkeypatch: Any, tmp_path: Path
+) -> None:
+    """A command that exits 1 must not claim success in its envelope (#96)."""
+    _clear_torbox_env()
+    monkeypatch.chdir(tmp_path)
+    bad = tmp_path / "bad.env"
+    bad.write_text("TORBOX_RETRIES=99\n", encoding="utf-8")
+    bad.chmod(0o600)
+
+    from typer.testing import CliRunner
+
+    from torbox.cli import app
+
+    result = CliRunner().invoke(
+        app, ["--config", str(bad), "config", "doctor", "--json"]
+    )
+    assert result.exit_code == 1
+    # An error envelope goes to stderr, like every other failure in this CLI.
+    payload = json.loads(result.stderr)
+    assert payload["success"] is False
+    assert payload["command"] == "config doctor"
+    assert payload["error"] == "ConfigValidationError"
+    assert "TORBOX_RETRIES" in payload["detail"]
+    assert payload["data"]["sources"][3]["source"].startswith("Custom --config")
+
+
+def test_config_doctor_field_prints_only_the_field(
+    monkeypatch: Any, tmp_path: Path
+) -> None:
+    """Issue #101: `--field` is a machine extraction, and doctor ignored it.
+
+    Every other command returns after printing the extracted value; doctor
+    printed the value and then the human report on the same stream.
+    """
+    _clear_torbox_env()
+    monkeypatch.chdir(tmp_path)
+
+    from typer.testing import CliRunner
+
+    from torbox.cli import app
+
+    result = CliRunner().invoke(
+        app, ["--field", "data.effective.timeout", "config", "doctor"]
+    )
+    assert result.exit_code == 0, result.output
+    assert result.output.strip() == "30"

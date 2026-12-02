@@ -66,7 +66,11 @@ def _validate_retries(value: int) -> int:
     return value
 
 
-_INI_SECTION_RE = re.compile(r"^\s*\[[^\]]+\]\s*$")
+# A section header may carry a trailing comment: `[work]  # work account`.
+# configparser accepts that line as a section, so the detector has to agree with
+# it; otherwise a single-profile file with a commented header was read with
+# python-dotenv and every profile's key collapsed onto the last one (#90).
+_INI_SECTION_RE = re.compile(r"^\s*\[[^\]]+\]\s*(?:[#;].*)?$")
 
 
 def _is_ini_file(path: Path) -> bool:
@@ -109,7 +113,11 @@ def _load_ini_profile(path: Path, profile: str) -> dict[str, str]:
         return {}
     if _has_preamble_keys(text):
         text = "[default]\n" + text
-    parser = configparser.ConfigParser()
+    # ``interpolation=None``: an API key is data, not a template. With the
+    # default interpolation a key containing a percent sign raised
+    # InterpolationMissingOptionError, whose message quotes the raw key to
+    # stderr — a live credential in a CI log (#108).
+    parser = configparser.ConfigParser(interpolation=None)
     try:
         parser.read_string(text, source=str(path))
     except configparser.Error:

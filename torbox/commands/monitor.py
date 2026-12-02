@@ -444,6 +444,14 @@ def monitor(
         valid = ", ".join(sorted(_SORT_KEYS))
         raise typer.BadParameter(f"Invalid sort: {sort!r}. Valid: {valid}")
 
+    # A zero or negative interval is not a refresh rate: it polled as fast as
+    # the API would answer, and a negative one crashed the loop with
+    # "sleep length must be non-negative" after the first poll (#103).
+    if interval <= 0:
+        raise typer.BadParameter(
+            f"--interval must be greater than 0 seconds, got {interval:g}"
+        )
+
     client = _get_client(ctx)
     state = MonitorState(
         client=client,

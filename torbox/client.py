@@ -50,6 +50,37 @@ def parse_retry_after(value: str) -> float | None:
     return max(0.0, (when - datetime.now(timezone.utc)).total_seconds())
 
 
+def _json_error_in_raw(response: httpx.Response) -> tuple[str, str] | None:
+    """Return ``(error, detail)`` when a raw response is really a JSON error.
+
+    Only a body that says ``success: false`` counts, so a legitimate JSON
+    payload requested as bytes is still returned as bytes.
+    """
+    if "json" not in str(response.headers.get("content-type", "")).lower():
+        return None
+    try:
+        payload = response.json()
+    except ValueError:
+        return None
+    if isinstance(payload, dict) and payload.get("success") is False:
+        return (
+            str(payload.get("error", "UNKNOWN_ERROR")),
+            str(payload.get("detail", "")),
+        )
+    return None
+
+
+def _content_type(response: httpx.Response) -> str:
+    """Return the response's media type, or a placeholder when it has none."""
+    return str(response.headers.get("content-type", "no content-type"))
+
+
+def _excerpt(response: httpx.Response, limit: int = 120) -> str:
+    """Return a short, single-line excerpt of a response body."""
+    text = " ".join((response.text or "").split())
+    return text[:limit] if text else "<empty>"
+
+
 def _error_detail(response: httpx.Response) -> str:
     """Return a short diagnostic for a failed response (issue #80).
 
@@ -183,7 +214,12 @@ class TorBoxClient:
 
     @classmethod
     def _rate_limit_message(
-        cls, retry_after: str, attempts: int, auto_retry: bool, budget_spent: bool
+        cls,
+        retry_after: str,
+        attempts: int,
+        auto_retry: bool,
+        budget_spent: bool,
+        wait: float | None = None,
     ) -> str:
         """Describe what happened and what can change it (issue #81).
 
@@ -204,6 +240,14 @@ class TorBoxClient:
                 f"Rate limited after {spent}; the requested wait is longer than "
                 f"the {_MAX_AUTO_RETRY_WAIT_SECONDS:.0f}s that --auto-retry waits "
                 f"through.{when}"
+            )
+        if wait is not None and wait > _MAX_AUTO_RETRY_WAIT_SECONDS:
+            # Recommending a flag that cannot help here sent the user in a
+            # circle: --auto-retry gives up past the same cap (#97).
+            return (
+                f"Rate limited after {spent}.{when} That wait is longer than the "
+                f"{_MAX_AUTO_RETRY_WAIT_SECONDS:.0f}s --auto-retry waits through, so "
+                "wait for the window before retrying."
             )
         return (
             f"Rate limited after {spent}.{when} "
@@ -366,6 +410,7 @@ class TorBoxClient:
                             and not within_budget
                             and (wait is None or wait <= _MAX_AUTO_RETRY_WAIT_SECONDS)
                         ),
+                        wait=wait,
                     )
                 )
 
@@ -408,18 +453,48 @@ class TorBoxClient:
             error.endpoint = f"{method} {endpoint}"
             raise error
         if return_raw:
+            # Commands write a raw response straight to a file (`torrents
+            # export`, `usenet export`, `user transaction-pdf`). An API error
+            # delivered with HTTP 200 wrote its JSON document over the user's
+            # file and reported success (#102).
+            error_body = _json_error_in_raw(resp)
+            if error_body is not None:
+                raw_error = map_error_code(*error_body)
+                raw_error.endpoint = f"{method} {endpoint}"
+                raise raw_error
             return resp
-        result: dict[str, Any] = resp.json()
+        try:
+            result: dict[str, Any] = resp.json()
+        except ValueError as exc:
+            # A 2xx with a body that is not JSON (an intercepted maintenance
+            # page, a proxy error) surfaced as a bare JSONDecodeError with no
+            # endpoint and no recovery (#99).
+            error = ClientError(
+                f"{method} {endpoint} returned HTTP {resp.status_code} with a "
+                f"non-JSON body ({_content_type(resp)}): {_excerpt(resp)}"
+            )
+            error.endpoint = f"{method} {endpoint}"
+            raise error from exc
+        # A 2xx body that reports success=false is a failure, whatever method
+        # carried it. Only ``_request`` checked this, so the public endpoints
+        # (device-token, general status, hosters) printed the API's error as a
+        # success and exited 0 (#98).
+        if isinstance(result, dict) and result.get("success") is False:
+            error = map_error_code(
+                str(result.get("error", "UNKNOWN_ERROR")),
+                str(result.get("detail", "")),
+            )
+            error.endpoint = f"{method} {endpoint}"
+            raise error
         return result
 
     def _request(self, method: str, endpoint: str, **kwargs: Any) -> dict[str, Any]:
-        """Perform authenticated request and map API-level errors."""
-        data = self._execute(method, endpoint, auth=True, return_raw=False, **kwargs)
-        if not data.get("success", True):
-            raise map_error_code(
-                data.get("error", "UNKNOWN_ERROR"), data.get("detail", "")
-            )
-        return data
+        """Perform authenticated request and map API-level errors.
+
+        The ``success=false`` mapping lives in ``_execute`` so it covers the
+        public and optional-auth paths too (#98).
+        """
+        return self._execute(method, endpoint, auth=True, return_raw=False, **kwargs)
 
     def get(self, endpoint: str, **kwargs: Any) -> dict[str, Any]:
         return self._request("GET", endpoint, **kwargs)

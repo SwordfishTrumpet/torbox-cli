@@ -35,3 +35,23 @@
 81	uv sync --frozen && uv run pytest tests/test_client.py -k "auto_retry_retries_a_429 or auto_retry_budget or recommends_the_flag" -q --no-cov	0	usability
 80	uv sync --frozen && uv run pytest tests/test_error_identity.py -q --no-cov	0	observability
 83	uv sync --frozen && uv run pytest tests/test_checkcached_scale.py -q --no-cov	0	performance
+107	uv sync --frozen && uv run pytest tests/test_improvements.py -k "missing_api_key_warning or auto_retry_flag_exists" -q --no-cov	0	testing
+90	uv sync --frozen && uv run pytest tests/test_field_config.py -k trailing_comment -q --no-cov	0	security
+108	uv sync --frozen && uv run pytest tests/test_field_config.py -k "percent_sign or quote_a_key_value" -q --no-cov	0	security
+92	uv sync --frozen && uv run pytest tests/test_secret_guard.py -k rename -q --no-cov	0	security
+93	uv sync --frozen && uv run pytest tests/test_secret_guard.py -k utf16 -q --no-cov	0	security
+109	uv sync --frozen && uv run pytest tests/test_secret_guard.py -k openai_project -q --no-cov	0	security
+94	uv sync --frozen && uv run pytest tests/test_homebrew_formula.py -k unsafe_or_impossible -q --no-cov	0	correctness
+95	uv sync --frozen && uv run pytest tests/test_homebrew_formula.py -k unsafe_or_impossible -q --no-cov	0	correctness
+91	uv sync --frozen && uv run pytest tests/test_checkcached_scale.py -k comma_separated -q --no-cov	0	correctness
+100	uv sync --frozen && uv run pytest tests/test_checkcached_scale.py -k usenet_checkcached -q --no-cov	0	correctness
+105	uv sync --frozen && uv run pytest tests/test_checkcached_scale.py -k encoded -q --no-cov	0	compatibility
+106	uv sync --frozen && uv run pytest tests/test_checkcached_scale.py -k list_format -q --no-cov	0	usability
+96	uv sync --frozen && uv run pytest tests/test_field_config.py -k "survives_the_error or reports_a_config_failure" -q --no-cov	0	usability
+101	uv sync --frozen && uv run pytest tests/test_field_config.py -k field_prints_only -q --no-cov	0	usability
+103	uv sync --frozen && uv run pytest tests/test_monitor.py -k non_positive_interval -q --no-cov	0	correctness
+98	uv sync --frozen && uv run pytest tests/test_error_identity.py -k reports_failure -q --no-cov	0	usability
+99	uv sync --frozen && uv run pytest tests/test_error_identity.py -k non_json_body -q --no-cov	0	observability
+102	uv sync --frozen && uv run pytest tests/test_error_identity.py -k raw_export -q --no-cov	0	data-integrity
+97	uv sync --frozen && uv run pytest tests/test_client.py -k wait_past_the_cap -q --no-cov	0	usability
+104	uv sync --frozen && uv run pytest tests/test_release_workflow.py -k green_ci_run -q --no-cov	0	deployment

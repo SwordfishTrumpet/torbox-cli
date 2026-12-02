@@ -147,3 +147,129 @@ def test_the_command_is_read_from_argv_outside_typers_context(
         sys, "argv", ["torbox", "--api-key", "abc", "--config", "/x.env", "rss", "list"]
     )
     assert _invoked_command() == "rss list"
+
+
+def test_a_public_200_that_reports_failure_is_a_failure(httpx_mock: Any) -> None:
+    """Issue #98: only the authenticated path checked `success`.
+
+    The public and optional-auth endpoints returned the API's `success: false`
+    body as a result, so `user auth-device-token` printed "Device auth token
+    retrieved." and exited 0 while the API had answered INVALID_DEVICE.
+    """
+    httpx_mock.add_response(
+        url="https://api.torbox.app/v1/api/general/status",
+        json={"success": False, "error": "DATABASE_ERROR", "detail": "down"},
+    )
+    client = TorBoxClient(api_key=None)
+    with pytest.raises(ServerError) as excinfo:
+        client.public_get("/general/status")
+    assert excinfo.value.exit_code == 3
+    assert excinfo.value.endpoint == "GET /general/status"
+    assert "down" in str(excinfo.value)
+
+
+def test_an_optional_auth_200_that_reports_failure_is_a_failure(
+    httpx_mock: Any,
+) -> None:
+    """The optional-auth path used the same unchecked branch (issue #98)."""
+    httpx_mock.add_response(
+        url="https://api.torbox.app/v1/api/webdl/hosters",
+        json={"success": False, "error": "UNKNOWN_ERROR", "detail": "nope"},
+    )
+    client = TorBoxClient(api_key="dummy")
+    with pytest.raises(ServerError):
+        client.optional_get("/webdl/hosters")
+
+
+def test_the_cli_exits_nonzero_when_a_public_call_reports_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The command must not print a success panel for an API failure (#98)."""
+    import httpx as _httpx
+
+    def _fake_request(self: Any, method: str, url: str, **kwargs: Any) -> Any:
+        request = _httpx.Request(method, url)
+        return _httpx.Response(
+            200,
+            json={"success": False, "error": "DATABASE_ERROR", "detail": "down"},
+            request=request,
+        )
+
+    monkeypatch.setattr(_httpx.Client, "request", _fake_request)
+    result = runner.invoke(app, ["--json", "general", "status"], env=_ENV)
+    assert result.exit_code == 3
+    payload = json.loads(result.stderr)
+    assert payload["success"] is False
+    assert payload["command"] == "general status"
+
+
+def test_a_2xx_with_a_non_json_body_names_the_endpoint(httpx_mock: Any) -> None:
+    """Issue #99: the raw JSONDecodeError carried no endpoint and no recovery."""
+    httpx_mock.add_response(
+        url="https://api.torbox.app/v1/api/torrents/mylist",
+        status_code=200,
+        headers={"content-type": "text/html"},
+        text="<html><body>maintenance</body></html>",
+    )
+    client = TorBoxClient(api_key="dummy")
+    with pytest.raises(ClientError) as excinfo:
+        client.get("/torrents/mylist")
+    message = str(excinfo.value)
+    assert "GET /torrents/mylist" in message
+    assert "text/html" in message
+    assert "maintenance" in message
+    assert excinfo.value.endpoint == "GET /torrents/mylist"
+
+
+def test_the_cli_offers_a_recovery_for_a_non_json_body(monkeypatch: Any) -> None:
+    import httpx as _httpx
+
+    def _fake_request(self: Any, method: str, url: str, **kwargs: Any) -> Any:
+        request = _httpx.Request(method, url)
+        return _httpx.Response(
+            200,
+            text="<html>maintenance</html>",
+            headers={"content-type": "text/html"},
+            request=request,
+        )
+
+    monkeypatch.setattr(_httpx.Client, "request", _fake_request)
+    result = runner.invoke(app, ["torrents", "list"], env=_ENV)
+    assert result.exit_code == 1
+    text = strip_ansi(result.output)
+    assert "Request failed" in text
+    assert "network" in text
+
+
+def test_a_json_error_body_never_reaches_a_raw_export_file(
+    httpx_mock: Any, tmp_path: Any
+) -> None:
+    """Issue #102: a 200 JSON error was written over the user's export.
+
+    `torrents export` writes `resp.content` to disk, so an API error delivered
+    with HTTP 200 replaced a real `.torrent` with
+    `{"success":false,"error":"DOWNLOAD_TOO_LARGE",...}` and exited 0.
+    """
+    from torbox.config import DEFAULT_BASE_URL
+
+    httpx_mock.add_response(
+        url=f"{DEFAULT_BASE_URL}/torrents/mylist?id=42",
+        json={"success": True, "data": {"hash": "a1b2c3d4"}},
+    )
+    httpx_mock.add_response(
+        url=f"{DEFAULT_BASE_URL}/torrents/magnettofile",
+        json={
+            "success": False,
+            "error": "DOWNLOAD_TOO_LARGE",
+            "detail": "This download is too large for your plan",
+        },
+    )
+    output = tmp_path / "movie.torrent"
+    output.write_bytes(b"ORIGINAL")
+    result = runner.invoke(
+        app,
+        ["torrents", "export", "42", "--output", str(output)],
+        env={"TORBOX_API_KEY": "dummy"},
+    )
+    assert result.exit_code == 5, result.output
+    assert output.read_bytes() == b"ORIGINAL", "the export clobbered the file"

@@ -28,6 +28,7 @@ from torbox.commands._helpers import (
     handle_errors,
     joined_hash_query,
     print_json_envelope,
+    split_hashes,
     validate_operation,
 )
 from torbox.formatters import print_dict_panel, print_panel, print_table
@@ -330,6 +331,7 @@ def checkcached_hashes(
 ) -> None:
     _set_auto_retry(ctx, auto_retry)
     client = _get_client(ctx)
+    hashes = split_hashes(hashes)
     # POST by default (#83): one GET query for every hash exceeded httpx's URL
     # limit at about 1870 hashes and an 8 KiB request line at about 300.
     if get:
