@@ -113,7 +113,11 @@ def _load_ini_profile(path: Path, profile: str) -> dict[str, str]:
         return {}
     if _has_preamble_keys(text):
         text = "[default]\n" + text
-    parser = configparser.ConfigParser()
+    # ``interpolation=None``: an API key is data, not a template. With the
+    # default interpolation a key containing a percent sign raised
+    # InterpolationMissingOptionError, whose message quotes the raw key to
+    # stderr — a live credential in a CI log (#108).
+    parser = configparser.ConfigParser(interpolation=None)
     try:
         parser.read_string(text, source=str(path))
     except configparser.Error:

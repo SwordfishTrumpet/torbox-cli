@@ -509,3 +509,40 @@ def test_a_section_header_with_a_trailing_comment_is_still_a_section(
     config_file.chmod(0o600)
     cfg = load_config(config_path=str(config_file), profile="work")
     assert cfg["api_key"] == "work-key"
+
+
+def test_a_key_containing_a_percent_sign_is_opaque(
+    tmp_path: Any, monkeypatch: Any
+) -> None:
+    """Issue #108: configparser interpolation turned the key into a template.
+
+    A profile value holding `%` raised a substitution error whose message
+    quoted the raw key, so a configuration failure printed the credential into
+    stderr, a CI log, or a pasted bug report.
+    """
+    for name in ("TORBOX_API_KEY", "TORBOX_PROFILE"):
+        monkeypatch.delenv(name, raising=False)
+    config_file = tmp_path / "percent.env"
+    config_file.write_text(
+        "[work]\nTORBOX_API_KEY=tb_percent%(value)s\n", encoding="utf-8"
+    )
+    config_file.chmod(0o600)
+    cfg = load_config(config_path=str(config_file), profile="work")
+    assert cfg["api_key"] == "tb_percent%(value)s"
+
+
+def test_a_bad_config_error_does_not_quote_a_key_value(
+    tmp_path: Any, monkeypatch: Any
+) -> None:
+    """Whatever the failure, the configuration error text carries no key value."""
+    for name in ("TORBOX_API_KEY", "TORBOX_PROFILE"):
+        monkeypatch.delenv(name, raising=False)
+    config_file = tmp_path / "bad.env"
+    config_file.write_text(
+        "[work]\nTORBOX_API_KEY=tb_marker_value\nTORBOX_TIMEOUT=not_a_number\n",
+        encoding="utf-8",
+    )
+    config_file.chmod(0o600)
+    with pytest.raises(Exception) as excinfo:
+        load_config(config_path=str(config_file), profile="work")
+    assert "tb_marker_value" not in str(excinfo.value)
