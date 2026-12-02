@@ -33,7 +33,16 @@ class TorBoxClient:
     # method alone cannot decide whether a request was a mutation, and a
     # caller whose `--field` misses must not be told the command failed after
     # the change already landed (#64).
-    _MUTATING_SAFE_ENDPOINTS: frozenset[str] = frozenset({"/stream/createstream"})
+    #
+    # `/stream/createstream` mints a token, `/user/auth/device/start` starts a
+    # device-authorization flow and `/user/getconfirmation` creates a
+    # confirmation code: a retried GET creates a second one and orphans the
+    # first, so they also need the idempotency key (#79).
+    _MUTATING_SAFE_ENDPOINTS: frozenset[str] = frozenset(
+        {"/stream/createstream", "/user/auth/device/start", "/user/getconfirmation"}
+    )
+    # The methods that mutate by HTTP semantics.
+    _MUTATING_METHODS: frozenset[str] = frozenset({"POST", "PUT", "PATCH", "DELETE"})
     # Defense in depth: never keep more than this many timestamps per
     # endpoint even if a client runs for weeks (e.g. the monitor TUI polls
     # several endpoints once per second).
@@ -84,10 +93,20 @@ class TorBoxClient:
         retry (#64).
         """
         method = self._last_request_method
-        if method is not None and method.upper() in {"POST", "PUT", "PATCH", "DELETE"}:
+        if method is not None and method.upper() in self._MUTATING_METHODS:
             return True
         endpoint = self._last_request_endpoint
         return endpoint is not None and endpoint in self._MUTATING_SAFE_ENDPOINTS
+
+    def _mutates(self, method: str, endpoint: str) -> bool:
+        """Return True when this request changes server-side state.
+
+        A GET counts when its endpoint is one of the documented state-creating
+        ones, which is what keeps their retries de-duplicated (#79).
+        """
+        return method.upper() in self._MUTATING_METHODS or (
+            endpoint in self._MUTATING_SAFE_ENDPOINTS
+        )
 
     @overload
     def _execute(
@@ -154,7 +173,11 @@ class TorBoxClient:
         # generated once, before the retry loop, so a create/update/delete
         # that timed out after the server accepted it is de-duplicated on
         # every repeat instead of being applied again (issue #45).
-        if method in {"POST", "PUT", "PATCH", "DELETE"} and self.retries > 0:
+        #
+        # A GET that creates state counts as mutating here (#79): stream token
+        # creation, device-auth start and confirmation codes are all GETs, and
+        # a retried one without a key left the first token or code orphaned.
+        if self._mutates(method, endpoint) and self.retries > 0:
             idempotency_key = str(uuid.uuid4())
             headers = {**headers, "X-Idempotency-Key": idempotency_key}
             if self.verbose:

@@ -202,3 +202,42 @@ def test_rate_limit_warning_still_works_after_trimming(httpx_mock: Any) -> None:
         client._request_log["/"] = [1000.0] * 240
         client.get("/")
     assert len(client._request_log["/"]) <= TorBoxClient._MAX_REQUEST_LOG_ENTRIES
+
+
+def test_state_creating_get_retries_reuse_one_idempotency_key(
+    httpx_mock: Any,
+) -> None:
+    """Issue #79: these GETs create state, so a retry must carry a key.
+
+    `/stream/createstream`, `/user/auth/device/start` and
+    `/user/getconfirmation` create a token, a device flow and a confirmation
+    code over GET. Without a key, a retried call created a second one and left
+    the first orphaned.
+    """
+    for endpoint in (
+        "/stream/createstream",
+        "/user/auth/device/start",
+        "/user/getconfirmation",
+    ):
+        url = f"https://api.torbox.app/v1/api{endpoint}"
+        httpx_mock.add_exception(httpx.ReadTimeout("timed out"), url=url)
+        httpx_mock.add_response(url=url, json={"success": True})
+        client = TorBoxClient(api_key="dummy")
+        with patch("torbox.client.time.sleep"):
+            if endpoint.startswith("/user/auth"):
+                client.public_get(endpoint)
+            else:
+                client.get(endpoint)
+        requests = [r for r in httpx_mock.get_requests() if str(r.url) == url]
+        assert len(requests) == 2, endpoint
+        keys = [r.headers.get("x-idempotency-key") for r in requests]
+        assert all(keys), f"{endpoint} retried without an idempotency key"
+        assert keys[0] == keys[1], f"{endpoint} used a different key per attempt"
+
+
+def test_a_read_only_get_still_carries_no_idempotency_key(httpx_mock: Any) -> None:
+    """The mutating set is explicit: a plain read gains nothing from a key."""
+    client = TorBoxClient(api_key="dummy")
+    assert client._mutates("GET", "/torrents/mylist") is False
+    assert client._mutates("GET", "/stream/createstream") is True
+    assert client._mutates("POST", "/torrents/createtorrent") is True
