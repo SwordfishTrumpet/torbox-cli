@@ -160,6 +160,56 @@ version = "not-a-version!"
         helper.parse_locked_packages(lock_text)
 
 
+def test_parse_locked_packages_selects_the_version_for_the_requested_python() -> None:
+    """Issue #74: a marker duplicate must follow ``--python``, not the maximum.
+
+    The committed lock resolves ``coverage`` to 7.16.2 on Python < 3.11 and to
+    7.17.0 on 3.11+. Asking for 3.10 used to build a formula for a resource the
+    lock does not consider valid for that interpreter.
+    """
+    lock_text = LOCKFILE.read_text(encoding="utf-8")
+    by_python = {
+        python: dict(helper.parse_locked_packages(lock_text, python))["coverage"]
+        for python in ("3.10", "3.12")
+    }
+    assert by_python["3.10"] == "7.16.2"
+    assert by_python["3.12"] == "7.17.0"
+
+
+def test_parse_locked_packages_uses_the_cli_python(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``--python`` reaches selection through ``main``, not only the helper."""
+    requests: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        helper, "fetch_json", lambda url: _fake_pypi_metadata("demo", "1.0.0", url)
+    )
+    monkeypatch.setattr(
+        helper,
+        "resource_for",
+        lambda name, version: requests.append((name, version)) or ("u", "s"),  # type: ignore[func-returns-value]
+    )
+    monkeypatch.setattr(helper, "sha256_of_url", lambda url: "a" * 64)
+    lock = REPO_ROOT / "tests" / "fixtures" / "marker_duplicate.lock"
+    argv = ["--version", "1.6.0", "--lock", str(lock), "--python", "3.10"]
+    assert helper.main(argv) == 0
+    assert requests == [("demo", "1.0.0")]
+
+
+def test_parse_locked_packages_reports_an_unsatisfiable_python() -> None:
+    """A lock that resolves nothing for the interpreter is an error, not a guess."""
+    lock_text = """
+[[package]]
+name = "demo"
+version = "1.0.0"
+resolution-markers = [
+    "python_full_version >= '3.11'",
+]
+"""
+    with pytest.raises(SystemExit, match="no locked version of demo applies"):
+        helper.parse_locked_packages(lock_text, "3.10")
+
+
 def test_resource_for_prefers_the_sdist(monkeypatch: pytest.MonkeyPatch) -> None:
     """A resource points at the sdist, whose digest is published by PyPI."""
     monkeypatch.setattr(
