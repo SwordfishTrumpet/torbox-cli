@@ -430,3 +430,33 @@ class TestFilteredHeaderPopulation:
         assert state.active_count == 1
         visible_speed = sum(i.get("_speed", 0) for i in state.torrents)
         assert visible_speed == 100
+
+
+@pytest.mark.parametrize("interval", ["0", "-1"])
+def test_monitor_rejects_a_non_positive_interval(
+    httpx_mock: Any, monkeypatch: Any, interval: str
+) -> None:
+    """Issue #103: 0 polled flat out, and a negative value crashed the loop.
+
+    `monitor --interval -1` polled four endpoints and then died with
+    `ValueError: sleep length must be non-negative`; `--interval 0` asked for
+    `sleep(0.0)` instead of rejecting the value.
+    """
+    from typer.testing import CliRunner
+
+    from torbox.cli import app
+
+    # The loop never returns; break it on the first sleep so the test bound
+    # holds even if the validation regresses.
+    def _stop(_seconds: float) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("torbox.commands.monitor.time.sleep", _stop)
+    result = CliRunner().invoke(
+        app,
+        ["monitor", "--interval", interval],
+        env={"TORBOX_API_KEY": "dummy"},
+    )
+    assert result.exit_code != 0
+    assert "greater than 0" in result.output
+    assert httpx_mock.get_requests() == [], "it polled the API before validating"

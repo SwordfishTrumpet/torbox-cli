@@ -49,3 +49,4 @@
 106	uv sync --frozen && uv run pytest tests/test_checkcached_scale.py -k list_format -q --no-cov	0	usability
 96	uv sync --frozen && uv run pytest tests/test_field_config.py -k "survives_the_error or reports_a_config_failure" -q --no-cov	0	usability
 101	uv sync --frozen && uv run pytest tests/test_field_config.py -k field_prints_only -q --no-cov	0	usability
+103	uv sync --frozen && uv run pytest tests/test_monitor.py -k non_positive_interval -q --no-cov	0	correctness

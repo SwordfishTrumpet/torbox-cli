@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json as _json_module
 import os
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -11,12 +13,11 @@ from typer import Context
 
 from torbox.commands._helpers import (
     _get_field,
-    _is_compact,
     handle_errors,
     print_json_envelope,
 )
 from torbox.config import ConfigValidationError, load_config
-from torbox.formatters import format_envelope, print_dict_panel, print_json
+from torbox.formatters import format_envelope, print_dict_panel
 
 app = typer.Typer(help="Configuration inspection and diagnostics")
 
@@ -144,9 +145,12 @@ def doctor(
     if failure is not None:
         # The envelope has to stay machine-readable and honest: a command that
         # exits 1 is not a success (#96).
-        use_json = bool(ctx.obj and ctx.obj.get("json")) or json
-        field = _get_field(ctx)
-        if use_json or field:
+        use_json = (
+            bool(ctx.obj and ctx.obj.get("json")) or json or bool(_get_field(ctx))
+        )
+        if use_json:
+            # An error envelope goes to stderr like every other failure in this
+            # CLI (#80), so a script parsing stdout is not fed a half-report.
             envelope = format_envelope(
                 data,
                 "config doctor",
@@ -155,7 +159,7 @@ def doctor(
                 detail=failure,
                 exit_code=1,
             )
-            print_json(envelope, field=field, compact=_is_compact(ctx))
+            print(_json_module.dumps(envelope), file=sys.stderr)
         else:
             _print_sources(sources, profile)
             print(f"\nConfiguration error: {failure}")

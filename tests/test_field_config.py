@@ -594,7 +594,8 @@ def test_config_doctor_reports_a_config_failure_as_json(
         app, ["--config", str(bad), "config", "doctor", "--json"]
     )
     assert result.exit_code == 1
-    payload = json.loads(result.output)
+    # An error envelope goes to stderr, like every other failure in this CLI.
+    payload = json.loads(result.stderr)
     assert payload["success"] is False
     assert payload["command"] == "config doctor"
     assert payload["error"] == "ConfigValidationError"
