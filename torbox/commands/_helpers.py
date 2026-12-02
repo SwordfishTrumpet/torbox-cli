@@ -197,6 +197,17 @@ def confirm_destructive(operation: str, resource: str, id: int, yes: bool) -> bo
     return answer in {"y", "yes"}
 
 
+def split_hashes(hashes: list[str]) -> list[str]:
+    """Split comma-separated hash arguments into individual hashes (#91).
+
+    The documented example is `torbox webdl checkcached a1b2c3d4,e5f6`: one
+    argument holding two hashes. The old GET form joined the list with commas
+    again and happened to work, while the POST form sent the pair as one
+    malformed hash, so the second hash was never checked.
+    """
+    return [part.strip() for item in hashes for part in item.split(",") if part.strip()]
+
+
 # Nginx ships `large_client_header_buffers 4 8k` by default and httpx refuses a
 # URL past 65536 bytes, so a GET query has to stay well under 8 KiB to work
 # behind a typical edge (issue #83).

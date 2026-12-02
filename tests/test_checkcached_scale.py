@@ -85,3 +85,35 @@ def test_a_small_list_still_fits_a_get_query(httpx_mock: Any) -> None:
     request = httpx_mock.get_requests()[0]
     assert request.method == "GET"
     assert f"hash={hashes[0]}" in str(request.url)
+
+
+def test_a_comma_separated_argument_is_split_into_hashes(httpx_mock: Any) -> None:
+    """Issue #91: the documented input is one argument holding two hashes.
+
+    `torbox webdl checkcached a1b2c3d4,e5f6` was POSTed as one array item
+    `["a1b2c3d4,e5f6"]`, so the second hash was never checked.
+    """
+    httpx_mock.add_response(
+        url="https://api.torbox.app/v1/api/webdl/checkcached",
+        json={"success": True, "data": []},
+    )
+    result = runner.invoke(
+        app, ["webdl", "checkcached", "a1b2c3d4,e5f6", "--json"], env=_ENV
+    )
+    assert result.exit_code == 0, result.output
+    request = httpx_mock.get_requests()[0]
+    assert request.method == "POST"
+    assert json.loads(request.content)["hashes"] == ["a1b2c3d4", "e5f6"]
+
+
+def test_comma_separated_arguments_split_on_every_command(httpx_mock: Any) -> None:
+    """The three checkcached commands reach the API the same way (#91)."""
+    httpx_mock.add_response(
+        url="https://api.torbox.app/v1/api/torrents/checkcached",
+        json={"success": True, "data": []},
+    )
+    result = runner.invoke(
+        app, ["torrents", "checkcached", "hashes", "aa,bb", "--json"], env=_ENV
+    )
+    assert result.exit_code == 0, result.output
+    assert json.loads(httpx_mock.get_requests()[0].content)["hashes"] == ["aa", "bb"]

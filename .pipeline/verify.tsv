@@ -43,3 +43,4 @@
 109	uv sync --frozen && uv run pytest tests/test_secret_guard.py -k openai_project -q --no-cov	0	security
 94	uv sync --frozen && uv run pytest tests/test_homebrew_formula.py -k unsafe_or_impossible -q --no-cov	0	correctness
 95	uv sync --frozen && uv run pytest tests/test_homebrew_formula.py -k unsafe_or_impossible -q --no-cov	0	correctness
+91	uv sync --frozen && uv run pytest tests/test_checkcached_scale.py -k comma_separated -q --no-cov	0	correctness

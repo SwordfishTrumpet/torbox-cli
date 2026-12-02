@@ -20,6 +20,7 @@ from torbox.commands._helpers import (
     handle_errors,
     joined_hash_query,
     print_json_envelope,
+    split_hashes,
     validate_operation,
 )
 from torbox.formatters import print_dict_panel, print_panel, print_table
@@ -409,6 +410,7 @@ def checkcached(
 ) -> None:
     _set_auto_retry(ctx, auto_retry)
     client = _get_client(ctx)
+    hashes = split_hashes(hashes)
     params: dict[str, str | int] = {}
     if format:
         params["format"] = format
