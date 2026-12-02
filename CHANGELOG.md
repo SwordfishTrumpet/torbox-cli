@@ -5,7 +5,81 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.0.0] - 2026-12-02
+
+### Breaking
+- Python 3.10 is no longer supported: `requires-python` is `>=3.11`, the
+  classifier list covers 3.11-3.13 and CI runs those three (closes #84). Python
+  3.10 stopped receiving security fixes on 2026-10-31, so the package no longer
+  claims it as supported. This is the reason for the major version: an install
+  on 3.10 that worked with 1.6.0 does not resolve this release.
+
+### Added
+- `--get` on `webdl checkcached` and `torrents checkcached hashes` keeps the
+  old single-request GET form for short lists (closes #83, #91, #100, #105).
+  The default now sends the hashes in a POST body, because the GET form put
+  every hash in the URL: about 300 hashes passed an 8 KiB edge limit and about
+  1870 passed httpx's URL limit. A GET that would not fit is refused with the
+  limit and the fix in the message, measured after URL encoding.
+- The JSON error envelope carries `command`, and `endpoint` when the failure
+  came from a request (closes #80). Human errors read `❌ <kind> [<command>]: …`
+  followed by a recovery.
+
+### Changed
+- `webdl checkcached` and `torrents checkcached hashes` default to POST
+  (closes #83). `--batch` still parses and is now a no-op.
+- A comma-separated argument is split into individual hashes on all three
+  checkcached commands, so the documented `torbox webdl checkcached a1b2c4,e5f6`
+  checks two hashes (closes #91).
+- `--auto-retry` has its own budget of three rate-limit retries, independent of
+  `TORBOX_RETRIES`, so it works with `TORBOX_RETRIES=0`; the error names the
+  attempts spent (closes #81). A `Retry-After` past the 300-second cap is
+  reported instead of slept through, and the message no longer recommends a
+  flag that cannot help there (closes #82, #97).
+- `webdl checkcached --format list` renders the rows instead of only a panel
+  (closes #106).
+- `monitor` rejects a zero or negative `--interval` before polling
+  (closes #103).
+- `config doctor` survives the configuration error it is asked to diagnose,
+  prints the resolution order with the failing value, and exits 1; `--field`
+  now ends the command like it does everywhere else (closes #96, #101).
+- The release workflow refuses a tag whose commit is not on master or whose CI
+  suite did not pass (closes #104), and the release job's pin file is exported
+  with `--no-emit-project --no-dev` and installed in an empty directory before
+  publishing (closes #76).
+- `[build-system].requires` pins `hatchling==1.33.0` and `hatch-vcs==0.5.0`
+  (closes #77), and the CI workflow declares the weekly `schedule` and
+  `workflow_dispatch` triggers its dependency-audit job waits for
+  (closes #78).
+
+### Fixed
+- A profile file whose section headers carry a trailing comment takes the INI
+  path again, so `--profile` uses the selected section's API key instead of the
+  last profile's (closes #90, the cross-account hazard #63 fixed for plain
+  headers).
+- A profile value containing a percent sign is no longer treated as a template,
+  so it loads unchanged and a configuration error never quotes a key
+  (closes #108).
+- A 200 whose body reports `success: false` is a failure on the public and
+  optional-auth endpoints too, so the exit code matches the API (closes #98).
+- A 2xx body that is not JSON raises an error naming the endpoint instead of
+  escaping as a raw decode error (closes #99), and a raw byte response that is
+  really a JSON error document no longer overwrites the file a command exports
+  (closes #102).
+- Retries of the GET endpoints that create state (`/stream/createstream`,
+  `/user/auth/device/start`, `/user/getconfirmation`) reuse one idempotency key
+  (closes #79), and they carry a key whenever either retry budget can retry.
+- The Homebrew helper orders locked versions with PEP 440, honors `--python`
+  through `resolution-markers`, rejects non-final versions including `dev0` and
+  `post0`, rejects a leading-zero `--python`, and validates or escapes every
+  value it writes into Ruby (closes #73, #74, #75, #94, #95).
+
+### Security
+- The pre-commit secret guard now scans renames, matches the current OpenAI
+  project-key form, and decodes UTF-16 files before scanning them, so a staged
+  token in any of those shapes is refused (closes #92, #93, #109).
+- Tests run with an empty home and no `TORBOX_*` variables, so the documented
+  suite cannot load a developer's live key (closes #107).
 
 ## [1.6.0] - 2026-11-19
 
@@ -199,7 +273,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Ctrl-C graceful exit with POSIX exit code 130.
 - Missing `--field` paths return `null` and exit code 1.
 
-[unreleased]: https://github.com/SwordfishTrumpet/torbox-cli/compare/v1.6.0...HEAD
+[unreleased]: https://github.com/SwordfishTrumpet/torbox-cli/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/SwordfishTrumpet/torbox-cli/compare/v1.6.0...v2.0.0
 [1.6.0]: https://github.com/SwordfishTrumpet/torbox-cli/compare/v1.5.0...v1.6.0
 [1.5.0]: https://github.com/SwordfishTrumpet/torbox-cli/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/SwordfishTrumpet/torbox-cli/compare/v1.3.1...v1.4.0
