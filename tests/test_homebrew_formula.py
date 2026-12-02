@@ -222,6 +222,9 @@ resolution-markers = [
         ["--version", "1.6.0rc1"],
         ["--version", "1.6.0.post1"],
         ["--version", "1!1.6.0"],
+        # `dev0` and `post0` are zero-valued, which a truthiness test misses (#94).
+        ["--version", "1.6.0.dev0"],
+        ["--version", "1.6.0.post0"],
         ["--version", "1.6.0", "--sha256", "not-a-sha"],
         ["--version", "1.6.0", "--sha256", "a" * 63],
         ["--version", "1.6.0", "--python", ""],

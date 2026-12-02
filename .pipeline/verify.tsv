@@ -41,3 +41,4 @@
 92	uv sync --frozen && uv run pytest tests/test_secret_guard.py -k rename -q --no-cov	0	security
 93	uv sync --frozen && uv run pytest tests/test_secret_guard.py -k utf16 -q --no-cov	0	security
 109	uv sync --frozen && uv run pytest tests/test_secret_guard.py -k openai_project -q --no-cov	0	security
+94	uv sync --frozen && uv run pytest tests/test_homebrew_formula.py -k unsafe_or_impossible -q --no-cov	0	correctness
