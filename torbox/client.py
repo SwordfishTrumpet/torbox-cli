@@ -50,6 +50,26 @@ def parse_retry_after(value: str) -> float | None:
     return max(0.0, (when - datetime.now(timezone.utc)).total_seconds())
 
 
+def _json_error_in_raw(response: httpx.Response) -> tuple[str, str] | None:
+    """Return ``(error, detail)`` when a raw response is really a JSON error.
+
+    Only a body that says ``success: false`` counts, so a legitimate JSON
+    payload requested as bytes is still returned as bytes.
+    """
+    if "json" not in str(response.headers.get("content-type", "")).lower():
+        return None
+    try:
+        payload = response.json()
+    except ValueError:
+        return None
+    if isinstance(payload, dict) and payload.get("success") is False:
+        return (
+            str(payload.get("error", "UNKNOWN_ERROR")),
+            str(payload.get("detail", "")),
+        )
+    return None
+
+
 def _content_type(response: httpx.Response) -> str:
     """Return the response's media type, or a placeholder when it has none."""
     return str(response.headers.get("content-type", "no content-type"))
@@ -419,6 +439,15 @@ class TorBoxClient:
             error.endpoint = f"{method} {endpoint}"
             raise error
         if return_raw:
+            # Commands write a raw response straight to a file (`torrents
+            # export`, `usenet export`, `user transaction-pdf`). An API error
+            # delivered with HTTP 200 wrote its JSON document over the user's
+            # file and reported success (#102).
+            error_body = _json_error_in_raw(resp)
+            if error_body is not None:
+                raw_error = map_error_code(*error_body)
+                raw_error.endpoint = f"{method} {endpoint}"
+                raise raw_error
             return resp
         try:
             result: dict[str, Any] = resp.json()

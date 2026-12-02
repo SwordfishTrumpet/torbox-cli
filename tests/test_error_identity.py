@@ -239,3 +239,37 @@ def test_the_cli_offers_a_recovery_for_a_non_json_body(monkeypatch: Any) -> None
     text = strip_ansi(result.output)
     assert "Request failed" in text
     assert "network" in text
+
+
+def test_a_json_error_body_never_reaches_a_raw_export_file(
+    httpx_mock: Any, tmp_path: Any
+) -> None:
+    """Issue #102: a 200 JSON error was written over the user's export.
+
+    `torrents export` writes `resp.content` to disk, so an API error delivered
+    with HTTP 200 replaced a real `.torrent` with
+    `{"success":false,"error":"DOWNLOAD_TOO_LARGE",...}` and exited 0.
+    """
+    from torbox.config import DEFAULT_BASE_URL
+
+    httpx_mock.add_response(
+        url=f"{DEFAULT_BASE_URL}/torrents/mylist?id=42",
+        json={"success": True, "data": {"hash": "a1b2c3d4"}},
+    )
+    httpx_mock.add_response(
+        url=f"{DEFAULT_BASE_URL}/torrents/magnettofile",
+        json={
+            "success": False,
+            "error": "DOWNLOAD_TOO_LARGE",
+            "detail": "This download is too large for your plan",
+        },
+    )
+    output = tmp_path / "movie.torrent"
+    output.write_bytes(b"ORIGINAL")
+    result = runner.invoke(
+        app,
+        ["torrents", "export", "42", "--output", str(output)],
+        env={"TORBOX_API_KEY": "dummy"},
+    )
+    assert result.exit_code == 5, result.output
+    assert output.read_bytes() == b"ORIGINAL", "the export clobbered the file"
