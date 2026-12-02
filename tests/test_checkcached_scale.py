@@ -178,3 +178,33 @@ def test_the_get_guard_still_admits_a_list_that_fits_encoded(httpx_mock: Any) ->
     )
     assert result.exit_code == 0, result.output
     assert httpx_mock.get_requests()[0].method == "GET"
+
+
+def test_the_list_format_shows_the_cache_result_in_human_output(
+    httpx_mock: Any,
+) -> None:
+    """Issue #106: `--format list` printed only "Cache check completed.".
+
+    The API answers with one row per hash; the human path rendered a bare panel
+    for any non-dict result, so the cache answer was invisible while the JSON
+    output carried it.
+    """
+    httpx_mock.add_response(
+        url="https://api.torbox.app/v1/api/webdl/checkcached?format=list",
+        json={
+            "success": True,
+            "data": [
+                {"hash": "a1b2c3d4", "cached": True},
+                {"hash": "e5f6a7b8", "cached": False},
+            ],
+        },
+    )
+    result = runner.invoke(
+        app, ["webdl", "checkcached", "a1b2c3d4", "e5f6a7b8", "--format", "list"],
+        env=_ENV,
+    )
+    assert result.exit_code == 0, result.output
+    text = strip_ansi(result.output)
+    assert "a1b2c3d4" in text and "e5f6a7b8" in text
+    assert "True" in text and "False" in text
+    assert "Cache check completed." not in text
