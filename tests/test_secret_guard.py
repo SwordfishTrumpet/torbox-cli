@@ -90,9 +90,7 @@ def test_a_current_openai_project_key_is_refused(tmp_path: Path) -> None:
 def test_a_token_in_a_utf16_file_is_refused(tmp_path: Path) -> None:
     """Issue #93: `grep -I` skipped the file as binary, so nothing was scanned."""
     root = _repo(tmp_path)
-    (root / "notes.txt").write_bytes(
-        f"token {FAKE_GITHUB_TOKEN}\n".encode("utf-16")
-    )
+    (root / "notes.txt").write_bytes(f"token {FAKE_GITHUB_TOKEN}\n".encode("utf-16"))
     _stage(root, "notes.txt")
     result = _run_guard(root)
     assert result.returncode == 1, result.stdout + result.stderr

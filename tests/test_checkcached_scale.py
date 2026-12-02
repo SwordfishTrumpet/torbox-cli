@@ -138,7 +138,9 @@ def test_usenet_checkcached_defaults_to_post(httpx_mock: Any) -> None:
         url="https://api.torbox.app/v1/api/usenet/checkcached",
         json={"success": True, "data": []},
     )
-    result = runner.invoke(app, ["usenet", "checkcached", "aa", "bb", "--json"], env=_ENV)
+    result = runner.invoke(
+        app, ["usenet", "checkcached", "aa", "bb", "--json"], env=_ENV
+    )
     assert result.exit_code == 0, result.output
     request = httpx_mock.get_requests()[0]
     assert request.method == "POST"
@@ -168,8 +170,7 @@ def test_the_get_guard_still_admits_a_list_that_fits_encoded(httpx_mock: Any) ->
     hashes = [f"{index:032x}" for index in range(100)]
     httpx_mock.add_response(
         url=(
-            "https://api.torbox.app/v1/api/webdl/checkcached?hash="
-            + ",".join(hashes)
+            "https://api.torbox.app/v1/api/webdl/checkcached?hash=" + ",".join(hashes)
         ),
         json={"success": True, "data": []},
     )
@@ -200,7 +201,8 @@ def test_the_list_format_shows_the_cache_result_in_human_output(
         },
     )
     result = runner.invoke(
-        app, ["webdl", "checkcached", "a1b2c3d4", "e5f6a7b8", "--format", "list"],
+        app,
+        ["webdl", "checkcached", "a1b2c3d4", "e5f6a7b8", "--format", "list"],
         env=_ENV,
     )
     assert result.exit_code == 0, result.output

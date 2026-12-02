@@ -235,10 +235,13 @@ def parse_version_argument(value: str) -> str:
         raise argparse.ArgumentTypeError(f"not a PEP 440 version: {value!r}") from exc
     # `dev`, `post` and `pre` are 0/None-valued tuples: `if version.dev` is
     # False for `1.6.0.dev0`, so the check must compare with None (#94).
-    if any(
-        part is not None
-        for part in (version.pre, version.dev, version.post, version.local)
-    ) or version.epoch:
+    if (
+        any(
+            part is not None
+            for part in (version.pre, version.dev, version.post, version.local)
+        )
+        or version.epoch
+    ):
         raise argparse.ArgumentTypeError(
             f"not a final release version: {value!r} (a release artifact is "
             "published for X.Y.Z only)"
