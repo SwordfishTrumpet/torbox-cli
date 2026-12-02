@@ -265,8 +265,11 @@ torbox torrents edit 42 --name "New Name" --tags "linux,iso"
 # Check if hashes are cached on TorBox
 torbox torrents checkcached hashes a1b2c3d4e5f6a7b8c9d0
 
-# Check multiple hashes via POST (unlimited)
-torbox torrents checkcached hashes hash1 hash2 hash3 --batch
+# Check many hashes: POST is the default and has no URL limit
+torbox torrents checkcached hashes hash1 hash2 hash3
+
+# Force the GET form for a short list (URL-limited to about 220 hashes)
+torbox torrents checkcached hashes hash1 hash2 --get
 
 # Look up torrent metadata by hash or magnet link
 torbox torrents torrentinfo a1b2c3d4e5f6a7b8c9d0

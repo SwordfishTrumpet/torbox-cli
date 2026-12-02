@@ -18,6 +18,7 @@ from torbox.commands._helpers import (
     confirm_destructive,
     dry_run_guard,
     handle_errors,
+    joined_hash_query,
     print_json_envelope,
     validate_operation,
 )
@@ -392,7 +393,14 @@ def checkcached(
         False, "--list-files", help="Include list of files in response"
     ),
     batch: bool = typer.Option(
-        False, "--batch", help="Use POST for unlimited hash checking"
+        False,
+        "--batch",
+        help="Accepted for compatibility: POST is the default",
+    ),
+    get: bool = typer.Option(
+        False,
+        "--get",
+        help="Send one GET with comma-joined hashes (URL-limited, about 220)",
     ),
     json: bool = typer.Option(False, "--json", "-j", help="Raw JSON output"),
     auto_retry: bool = typer.Option(
@@ -406,13 +414,14 @@ def checkcached(
         params["format"] = format
     if list_files:
         params["list_files"] = 1
-    if batch:
-        data: dict[str, Any] = client.post(
-            "/webdl/checkcached", json={"hashes": hashes}, params=params
-        )
+    # POST by default (#83): the GET form put every hash in the URL, so a list
+    # of about 1870 broke httpx's URL limit and about 300 broke an 8 KiB
+    # request line. usenet checkcached already worked this way.
+    if get:
+        params["hash"] = joined_hash_query(hashes, "webdl checkcached")
+        data: dict[str, Any] = client.get("/webdl/checkcached", params=params)
     else:
-        params["hash"] = ",".join(hashes)
-        data = client.get("/webdl/checkcached", params=params)
+        data = client.post("/webdl/checkcached", json={"hashes": hashes}, params=params)
     print_json_envelope(ctx, data, "webdl checkcached", local_json=json)
     if _should_json(ctx, json) or _get_field(ctx):
         return

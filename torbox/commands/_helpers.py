@@ -14,7 +14,7 @@ except ImportError:  # pragma: no cover - older typer re-exports click
     _RuntimeContext = Context  # type: ignore[misc]
 
 from torbox.client import TorBoxClient
-from torbox.exceptions import TorBoxError
+from torbox.exceptions import TorBoxError, ValidationError
 from torbox.formatters import (
     format_envelope,
     print_error_json,
@@ -195,6 +195,29 @@ def confirm_destructive(operation: str, resource: str, id: int, yes: bool) -> bo
     prompt = f"Are you sure you want to delete {resource} {id}? [y/N]: "
     answer = input(prompt).strip().lower()
     return answer in {"y", "yes"}
+
+
+# Nginx ships `large_client_header_buffers 4 8k` by default and httpx refuses a
+# URL past 65536 bytes, so a GET query has to stay well under 8 KiB to work
+# behind a typical edge (issue #83).
+MAX_HASH_GET_QUERY_BYTES = 8000
+
+
+def joined_hash_query(hashes: list[str], command: str) -> str:
+    """Join hashes for a GET query, refusing one no server will accept (#83).
+
+    The GET form sends every hash in the URL: 35 bytes each, so a large list
+    produced an ``InvalidURL`` from httpx or an HTTP 414 from the edge, and the
+    error named neither the cause nor the fix.
+    """
+    query = ",".join(hashes)
+    if len(query) > MAX_HASH_GET_QUERY_BYTES:
+        raise ValidationError(
+            f"--get with {len(hashes)} hashes builds a {len(query)}-byte query, "
+            f"over the {MAX_HASH_GET_QUERY_BYTES}-byte GET limit; drop --get to "
+            f"send them by POST ({command})"
+        )
+    return query
 
 
 def confirm_bulk_destructive(operation: str, resource: str, yes: bool) -> bool:
