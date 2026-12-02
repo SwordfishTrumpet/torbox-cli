@@ -26,3 +26,4 @@
 65	uv sync --frozen && uv run pytest tests/test_release_workflow.py -q --no-cov	0	deployment
 73	uv sync --frozen && uv run pytest tests/test_homebrew_formula.py -k pep_440 -q --no-cov	0	correctness
 74	uv sync --frozen && uv run pytest tests/test_homebrew_formula.py -k "requested_python or cli_python or unsatisfiable" -q --no-cov	0	correctness
+76	uv sync --frozen && uv run pytest tests/test_release_workflow.py -q --no-cov	0	deployment
