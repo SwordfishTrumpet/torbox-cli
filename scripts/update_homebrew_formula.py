@@ -27,6 +27,8 @@ import urllib.request
 from pathlib import Path
 from typing import IO, Any
 
+from packaging.version import InvalidVersion, Version
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PROJECT = "SwordfishTrumpet/torbox-cli"
 RELEASE_BASE_URL = f"https://github.com/{PROJECT}/releases/download"
@@ -101,9 +103,20 @@ def sha256_of_url(url: str) -> str:
     return digest.hexdigest()
 
 
-def _version_key(version: str) -> tuple[int, ...]:
-    parts = re.split(r"[.\-+]", version)
-    return tuple(int(part) if part.isdigit() else 0 for part in parts)
+def _parse_version(version: str) -> Version:
+    """Parse a locked version with PEP 440 ordering (issue #73).
+
+    A digit-only key turned every suffix into 0 and dropped the epoch, so
+    ``1.0.0.dev1`` and ``1.0.0rc1`` tied with ``1.0.0`` and ``1!1.0`` lost to
+    ``2.0``. ``packaging`` is the locked implementation of that ordering.
+    """
+    try:
+        return Version(version)
+    except InvalidVersion as exc:
+        raise SystemExit(
+            f"error: {version!r} is not a PEP 440 version; cannot pick the newest "
+            "locked version of a package"
+        ) from exc
 
 
 def parse_locked_packages(lock_text: str) -> list[tuple[str, str]]:
@@ -114,7 +127,7 @@ def parse_locked_packages(lock_text: str) -> list[tuple[str, str]]:
     collapses to its highest version, which is the one that applies to the
     formula's ``python@`` dependency.
     """
-    found: dict[str, str] = {}
+    found: dict[str, tuple[Version, str]] = {}
     for block in lock_text.split("[[package]]")[1:]:
         if 'source = { editable = "." }' in block:
             continue
@@ -123,9 +136,10 @@ def parse_locked_packages(lock_text: str) -> list[tuple[str, str]]:
         if name is None or version is None:
             continue
         existing = found.get(name.group(1))
-        if existing is None or _version_key(version.group(1)) > _version_key(existing):
-            found[name.group(1)] = version.group(1)
-    return sorted(found.items())
+        candidate = _parse_version(version.group(1))
+        if existing is None or candidate > existing[0]:
+            found[name.group(1)] = (candidate, version.group(1))
+    return sorted((name, version) for name, (_key, version) in found.items())
 
 
 def resource_for(name: str, version: str) -> tuple[str, str]:

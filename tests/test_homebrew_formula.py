@@ -110,6 +110,56 @@ version = "8.4.1"
     ]
 
 
+def test_parse_locked_packages_uses_pep_440_ordering() -> None:
+    """Issue #73: suffixes and epochs must order the way PEP 440 says.
+
+    The old comparison key turned every non-numeric component into 0, so
+    ``1.0.0.dev1``, ``1.0.0rc1`` and ``1.0.0`` tied (first one won) and
+    ``2.0`` beat ``1!1.0``.
+    """
+    lock_text = """
+[[package]]
+name = "devpkg"
+version = "1.0.0.dev1"
+
+[[package]]
+name = "devpkg"
+version = "1.0.0"
+
+[[package]]
+name = "prepkg"
+version = "1.0.0rc1"
+
+[[package]]
+name = "prepkg"
+version = "1.0.0"
+
+[[package]]
+name = "epochpkg"
+version = "2.0"
+
+[[package]]
+name = "epochpkg"
+version = "1!1.0"
+"""
+    assert helper.parse_locked_packages(lock_text) == [
+        ("devpkg", "1.0.0"),
+        ("epochpkg", "1!1.0"),
+        ("prepkg", "1.0.0"),
+    ]
+
+
+def test_parse_locked_packages_rejects_a_non_pep_440_version() -> None:
+    """A version the comparison cannot order is an error, not a silent tie."""
+    lock_text = """
+[[package]]
+name = "typer"
+version = "not-a-version!"
+"""
+    with pytest.raises(SystemExit, match="not a PEP 440 version"):
+        helper.parse_locked_packages(lock_text)
+
+
 def test_resource_for_prefers_the_sdist(monkeypatch: pytest.MonkeyPatch) -> None:
     """A resource points at the sdist, whose digest is published by PyPI."""
     monkeypatch.setattr(

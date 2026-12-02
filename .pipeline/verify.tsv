@@ -24,3 +24,4 @@
 70	uv sync --frozen && uv run pytest tests/test_field_config.py -k "environment_settings or profile_still_supplies" -q --no-cov	0	domain
 64	uv sync --frozen && uv run pytest tests/test_field_after_mutation.py -q --no-cov	0	correctness
 65	uv sync --frozen && uv run pytest tests/test_release_workflow.py -q --no-cov	0	deployment
+73	uv sync --frozen && uv run pytest tests/test_homebrew_formula.py -k pep_440 -q --no-cov	0	correctness
