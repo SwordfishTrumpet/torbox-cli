@@ -5,6 +5,12 @@ on:
     branches: [master]
   pull_request:
     branches: [master]
+  # The dependency-audit job condition names these two events (issue #78):
+  # without them the weekly sweep it was added for never existed, so an
+  # advisory against an unchanged pinned dependency waited for the next push.
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
 
 # Least privilege: the token only needs to read the checkout. Without this the
 # workflow inherits the repository default, which an owner can change later.
