@@ -230,6 +230,9 @@ resolution-markers = [
         ["--version", "1.6.0", "--python", ""],
         ["--version", "1.6.0", "--python", '3.12"\nsystem("id")'],
         ["--version", "1.6.0", "--python", "three.twelve"],
+        # A leading zero names no Homebrew formula (#95).
+        ["--version", "1.6.0", "--python", "3.012"],
+        ["--version", "1.6.0", "--python", "03.012"],
     ],
 )
 def test_main_rejects_unsafe_or_impossible_values(argv: list[str]) -> None:

@@ -256,7 +256,9 @@ def parse_sha256_argument(value: str) -> str:
 
 
 def _is_major_minor(value: str) -> bool:
-    return re.fullmatch(r"[0-9]+\.[0-9]+", value) is not None
+    # A leading zero is not a version Homebrew publishes: `3.012` would become
+    # `depends_on "python@3.012"`, which resolves to no formula (#95).
+    return re.fullmatch(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)", value) is not None
 
 
 def parse_python_argument(value: str) -> str:
