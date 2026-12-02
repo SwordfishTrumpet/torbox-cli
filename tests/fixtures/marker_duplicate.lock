@@ -1,0 +1,25 @@
+# A uv.lock-shaped fixture with one package locked twice for different
+# interpreters, the shape the committed lock uses for `coverage` (#74).
+version = 1
+requires-python = ">=3.10"
+
+[[package]]
+name = "torbox-cli"
+version = "1.6.0"
+source = { editable = "." }
+
+[[package]]
+name = "demo"
+version = "1.0.0"
+source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "python_full_version < '3.11'",
+]
+
+[[package]]
+name = "demo"
+version = "2.0.0"
+source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "python_full_version >= '3.11'",
+]

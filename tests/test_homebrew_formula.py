@@ -110,6 +110,167 @@ version = "8.4.1"
     ]
 
 
+def test_parse_locked_packages_uses_pep_440_ordering() -> None:
+    """Issue #73: suffixes and epochs must order the way PEP 440 says.
+
+    The old comparison key turned every non-numeric component into 0, so
+    ``1.0.0.dev1``, ``1.0.0rc1`` and ``1.0.0`` tied (first one won) and
+    ``2.0`` beat ``1!1.0``.
+    """
+    lock_text = """
+[[package]]
+name = "devpkg"
+version = "1.0.0.dev1"
+
+[[package]]
+name = "devpkg"
+version = "1.0.0"
+
+[[package]]
+name = "prepkg"
+version = "1.0.0rc1"
+
+[[package]]
+name = "prepkg"
+version = "1.0.0"
+
+[[package]]
+name = "epochpkg"
+version = "2.0"
+
+[[package]]
+name = "epochpkg"
+version = "1!1.0"
+"""
+    assert helper.parse_locked_packages(lock_text) == [
+        ("devpkg", "1.0.0"),
+        ("epochpkg", "1!1.0"),
+        ("prepkg", "1.0.0"),
+    ]
+
+
+def test_parse_locked_packages_rejects_a_non_pep_440_version() -> None:
+    """A version the comparison cannot order is an error, not a silent tie."""
+    lock_text = """
+[[package]]
+name = "typer"
+version = "not-a-version!"
+"""
+    with pytest.raises(SystemExit, match="not a PEP 440 version"):
+        helper.parse_locked_packages(lock_text)
+
+
+def test_parse_locked_packages_selects_the_version_for_the_requested_python() -> None:
+    """Issue #74: a marker duplicate must follow ``--python``, not the maximum.
+
+    The lock used to resolve ``coverage`` to 7.16.2 below Python 3.11 and to
+    7.17.0 above it, and asking for 3.10 still built a formula around 7.17.0, a
+    version the lock does not consider valid for that interpreter. The fixture
+    carries that shape so the check survives a lock refresh (#84 drops the 3.10
+    resolution entirely).
+    """
+    lock_text = (REPO_ROOT / "tests" / "fixtures" / "marker_duplicate.lock").read_text(
+        encoding="utf-8"
+    )
+    by_python = {
+        python: dict(helper.parse_locked_packages(lock_text, python))["demo"]
+        for python in ("3.10", "3.12")
+    }
+    assert by_python["3.10"] == "1.0.0"
+    assert by_python["3.12"] == "2.0.0"
+
+
+def test_parse_locked_packages_uses_the_cli_python(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``--python`` reaches selection through ``main``, not only the helper."""
+    requests: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        helper, "fetch_json", lambda url: _fake_pypi_metadata("demo", "1.0.0", url)
+    )
+    monkeypatch.setattr(
+        helper,
+        "resource_for",
+        lambda name, version: requests.append((name, version)) or ("u", "s"),  # type: ignore[func-returns-value]
+    )
+    monkeypatch.setattr(helper, "sha256_of_url", lambda url: "a" * 64)
+    lock = REPO_ROOT / "tests" / "fixtures" / "marker_duplicate.lock"
+    argv = ["--version", "1.6.0", "--lock", str(lock), "--python", "3.10"]
+    assert helper.main(argv) == 0
+    assert requests == [("demo", "1.0.0")]
+
+
+def test_parse_locked_packages_reports_an_unsatisfiable_python() -> None:
+    """A lock that resolves nothing for the interpreter is an error, not a guess."""
+    lock_text = """
+[[package]]
+name = "demo"
+version = "1.0.0"
+resolution-markers = [
+    "python_full_version >= '3.11'",
+]
+"""
+    with pytest.raises(SystemExit, match="no locked version of demo applies"):
+        helper.parse_locked_packages(lock_text, "3.10")
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--version", ""],
+        ["--version", "not a version"],
+        ["--version", "1.6.0rc1"],
+        ["--version", "1.6.0.post1"],
+        ["--version", "1!1.6.0"],
+        ["--version", "1.6.0", "--sha256", "not-a-sha"],
+        ["--version", "1.6.0", "--sha256", "a" * 63],
+        ["--version", "1.6.0", "--python", ""],
+        ["--version", "1.6.0", "--python", '3.12"\nsystem("id")'],
+        ["--version", "1.6.0", "--python", "three.twelve"],
+    ],
+)
+def test_main_rejects_unsafe_or_impossible_values(argv: list[str]) -> None:
+    """Issue #75: every value reaches the Ruby template, so validate at the CLI.
+
+    The probe drove the real parser: an empty version, a non-checksum sha256 and
+    an empty ``--python`` were all emitted verbatim, and a value carrying a
+    quote and a newline closed the Ruby string.
+    """
+    with pytest.raises(SystemExit) as excinfo:
+        helper.main(argv)
+    assert excinfo.value.code == 2
+
+
+def test_render_formula_refuses_a_value_that_ends_the_ruby_string() -> None:
+    """A resource value from PyPI metadata is validated too, not only argv."""
+    with pytest.raises(SystemExit, match="unsafe in a formula"):
+        helper.render_formula(
+            "1.6.0",
+            "a" * 64,
+            [("typer", 'https://files.example/typer"\nsystem("id")', "b" * 64)],
+        )
+
+
+def test_main_normalizes_a_valid_version_and_checksum(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``v1.6.0`` is the same release as ``1.6.0``; the digest is case-folded."""
+    monkeypatch.setattr(helper, "sha256_of_url", lambda url: "a" * 64)
+    monkeypatch.setattr(helper, "resource_for", lambda name, version: ("u", "s"))
+    lock = REPO_ROOT / "tests" / "fixtures" / "marker_duplicate.lock"
+    argv = [
+        "--version",
+        "v1.6.0",
+        "--sha256",
+        "A" * 64,
+        "--lock",
+        str(lock),
+    ]
+    args = helper.build_parser().parse_args(argv)
+    assert args.version == "1.6.0"
+    assert args.sha256 == "a" * 64
+
+
 def test_resource_for_prefers_the_sdist(monkeypatch: pytest.MonkeyPatch) -> None:
     """A resource points at the sdist, whose digest is published by PyPI."""
     monkeypatch.setattr(

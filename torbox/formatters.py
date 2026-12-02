@@ -146,26 +146,42 @@ def extract_field(data: Any, field: str, verbose: bool = False) -> Any:
     return data
 
 
-def print_error_json(exc: Exception) -> None:
-    """Print a JSON error payload including the exit_code."""
-    payload = {
+def print_error_json(exc: Exception, command: str | None = None) -> None:
+    """Print a JSON error payload naming the operation that failed (#80).
+
+    The success envelope has carried ``command`` all along while the error
+    envelope carried none, so a failing automation run could not tell which
+    operation produced the error.
+    """
+    payload: dict[str, Any] = {
         "success": False,
         "error": type(exc).__name__,
+        "command": command or getattr(exc, "command", None) or "",
         "detail": str(exc),
         "exit_code": getattr(exc, "exit_code", 1),
     }
+    endpoint = getattr(exc, "endpoint", None)
+    if endpoint:
+        payload["endpoint"] = endpoint
     print(_json.dumps(payload), file=sys.stderr)
 
 
-def print_human_error(exc: Exception, verbose: bool = False) -> None:
+def print_human_error(
+    exc: Exception, verbose: bool = False, command: str | None = None
+) -> None:
     """Print a colored, actionable error message to stderr per TRD section 8.
 
+    ``command`` names the operation that failed, and every branch ends with a
+    next step: a bare message with no recovery left the user without one (#80).
+
     Example:
-        ❌ Authentication failed: BAD_TOKEN
-           The provided token is invalid. Check your TORBOX_API_KEY.
+        ❌ Authentication failed [user me]: BAD_TOKEN
+           The token is invalid. Check your TORBOX_API_KEY, --api-key, or config.
     """
+    from torbox.config import ConfigValidationError
     from torbox.exceptions import (
         AuthenticationError,
+        ClientError,
         DownloadError,
         NotFoundError,
         PlanRestrictedError,
@@ -188,9 +204,13 @@ def print_human_error(exc: Exception, verbose: bool = False) -> None:
         action = "Verify the ID exists and you have access to it."
     elif isinstance(exc, RateLimitError):
         label = "❌ Rate limited"
-        action = (
-            "Wait a moment and retry. Use --auto-retry to enable automatic backoff."
-        )
+        # The client's message already names the attempts and, when the caller
+        # did not pass --auto-retry, recommends it (#81). Adding the same advice
+        # again told a caller to use a flag it had just used.
+        if "--auto-retry" not in str(exc):
+            action = (
+                "Wait a moment and retry. Use --auto-retry to enable automatic backoff."
+            )
     elif isinstance(exc, PlanRestrictedError):
         label = "❌ Plan restricted"
         action = "Upgrade your TorBox plan or check usage limits."
@@ -200,9 +220,19 @@ def print_human_error(exc: Exception, verbose: bool = False) -> None:
     elif isinstance(exc, ServerError):
         label = "❌ Server error"
         action = "TorBox API encountered an issue. Retry after a short delay."
+    elif isinstance(exc, ClientError):
+        label = "❌ Request failed"
+        action = (
+            "Check your network and the API base URL (TORBOX_BASE_URL), then retry."
+        )
+    elif isinstance(exc, ConfigValidationError):
+        label = "❌ Configuration error"
+        action = "Run `torbox config doctor` to see which config source is active."
 
     msg = str(exc)
-    lines = [f"{label}: {msg}"]
+    where = command or getattr(exc, "command", None)
+    header = f"{label} [{where}]: {msg}" if where else f"{label}: {msg}"
+    lines = [header]
     if action:
         lines.append(f"   {action}")
     if verbose:

@@ -31,7 +31,23 @@ jobs:
           rm -f dist/.gitignore
 
       - name: Export pinned dependency requirements from lockfile
-        run: uv export --frozen -o requirements.lock.txt
+        # Both flags are the point of the asset (#76): the file is downloaded
+        # on its own to reproduce or audit a release, so an editable `-e .`
+        # entry or the dev toolchain makes it unusable there. ci.yml's audit
+        # export needs the same treatment for pip-audit's hash checking.
+        run: |
+          uv export --frozen --no-emit-project --no-dev -o requirements.lock.txt
+
+      # The audit asset is only useful if it installs where nobody has the
+      # source: an empty directory, hash-checked, no checkout on sys.path
+      # (#76). A relative or editable entry fails here, not on the user's
+      # machine.
+      - name: Verify the pin file installs outside a checkout
+        run: |
+          uv venv --clear /tmp/lock-smoke
+          cd /tmp
+          uv pip install --python /tmp/lock-smoke/bin/python --require-hashes \
+            -r "${GITHUB_WORKSPACE}/requirements.lock.txt"
 
       # Publish is irreversible in practice (the release page becomes
       # releases/latest), so the artifact is installed and run before it ships.

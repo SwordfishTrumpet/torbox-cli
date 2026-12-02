@@ -1,5 +1,9 @@
 [build-system]
-requires = ["hatchling", "hatch-vcs"]
+# Pinned by issue #77: the backend derives the version (hatch-vcs) and writes
+# the wheel metadata, so an upstream release could change a published artifact
+# whose commit never moved. Bump these two together with a release, after the
+# build has been exercised.
+requires = ["hatchling==1.33.0", "hatch-vcs==0.5.0"]
 build-backend = "hatchling.build"
 
 [project]
@@ -7,7 +11,7 @@ name = "torbox-cli"
 dynamic = ["version"]
 description = "CLI wrapper for the TorBox API"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = {text = "MIT"}
 keywords = ["torbox", "cli", "torrent", "usenet", "api", "debrid"]
 dependencies = [
@@ -26,9 +30,9 @@ classifiers = [
     "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Topic :: Utilities",
     "Typing :: Typed",
 ]
@@ -91,6 +95,9 @@ addopts = "-ra -q --cov=torbox --cov-report=term-missing --cov-fail-under=65"
 [dependency-groups]
 dev = [
     "build>=1.5.0",
+    # scripts/update_homebrew_formula.py compares locked versions with PEP 440
+    # ordering; rely on the declared dependency, not a transitive one (#73).
+    "packaging>=26.3",
     "mypy>=2.1.0",
     "pytest>=9.1.1",
     "pytest-cov>=7.1.0",

@@ -1,0 +1,149 @@
+"""A failure must name the operation and offer a next step (#80).
+
+The success envelope carried ``command`` all along, but the error envelope had
+no command field, ``ClientError`` carried neither method nor endpoint, and a
+configuration failure printed a bare message. Neither a person nor a script
+reading the output could tell which operation failed or what to change.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from typing import Any
+
+import httpx
+import pytest
+from typer.testing import CliRunner
+
+from tests.conftest import strip_ansi
+from torbox.cli import app
+from torbox.client import TorBoxClient
+from torbox.config import ConfigValidationError
+from torbox.exceptions import ClientError, RateLimitError, ServerError
+from torbox.formatters import print_error_json, print_human_error
+
+runner = CliRunner()
+# A closed loopback port: the connect fails immediately and the conftest network
+# guard allows loopback, so the CLI sees a real connection error offline.
+UNREACHABLE = "http://127.0.0.1:1"
+_ENV = {
+    "TORBOX_API_KEY": "dummy",
+    "TORBOX_BASE_URL": UNREACHABLE,
+    "TORBOX_RETRIES": "0",
+}
+
+
+def test_json_error_carries_the_command_and_the_endpoint(capsys: Any) -> None:
+    exc = RateLimitError("Rate limited after 1 attempt.")
+    exc.command = "torrents list"
+    exc.endpoint = "GET /torrents/mylist"
+    print_error_json(exc, command="torrents list")
+    payload = json.loads(capsys.readouterr().err)
+    assert payload["command"] == "torrents list"
+    assert payload["endpoint"] == "GET /torrents/mylist"
+    assert payload["success"] is False
+    assert payload["exit_code"] == 4
+
+
+def test_json_error_omits_an_endpoint_it_does_not_have(capsys: Any) -> None:
+    """A configuration error has no endpoint; an empty field would be a lie."""
+    print_error_json(
+        ConfigValidationError("Config file not found"), command="config doctor"
+    )
+    payload = json.loads(capsys.readouterr().err)
+    assert payload["command"] == "config doctor"
+    assert "endpoint" not in payload
+
+
+def test_a_failed_http_response_names_the_endpoint_and_drops_the_markup(
+    httpx_mock: Any,
+) -> None:
+    """The raw body used to replace the diagnostic, HTML page included."""
+    httpx_mock.add_response(
+        url="https://api.torbox.app/v1/api/torrents/mylist",
+        status_code=500,
+        text="<html><body><h1>Internal Server Error</h1></body></html>",
+    )
+    client = TorBoxClient(api_key="dummy")
+    with pytest.raises(ServerError) as excinfo:
+        client.get("/torrents/mylist")
+    assert excinfo.value.endpoint == "GET /torrents/mylist"
+    assert "<html>" not in str(excinfo.value)
+    assert str(excinfo.value)
+
+
+def test_a_json_error_body_keeps_its_detail(httpx_mock: Any) -> None:
+    """A structured error still reaches the user, shortened to one line."""
+    httpx_mock.add_response(
+        url="https://api.torbox.app/v1/api/torrents/mylist",
+        status_code=500,
+        json={"detail": "database is locked\n please retry"},
+    )
+    client = TorBoxClient(api_key="dummy")
+    with pytest.raises(ServerError, match="database is locked please retry"):
+        client.get("/torrents/mylist")
+
+
+def test_a_network_failure_names_the_endpoint(httpx_mock: Any) -> None:
+    httpx_mock.add_exception(httpx.ConnectError("connection refused"))
+    client = TorBoxClient(api_key="dummy")
+    client.retries = 0
+    with pytest.raises(ClientError) as excinfo:
+        client.get("/torrents/mylist")
+    assert "GET /torrents/mylist" in str(excinfo.value)
+    assert excinfo.value.endpoint == "GET /torrents/mylist"
+
+
+@pytest.mark.parametrize(
+    "exc, expected",
+    [
+        (ClientError("Request failed after 1 attempt"), "network"),
+        (
+            ConfigValidationError("Config file not found: /nope/config.env"),
+            "config doctor",
+        ),
+    ],
+)
+def test_human_error_gives_every_class_a_next_step(
+    exc: Exception, expected: str, capsys: Any
+) -> None:
+    print_human_error(exc, command="torrents list")
+    text = strip_ansi(capsys.readouterr().err)
+    assert "[torrents list]" in text
+    assert expected in text
+
+
+def test_the_cli_names_the_failing_command_in_json() -> None:
+    result = runner.invoke(app, ["--json", "torrents", "list"], env=_ENV)
+    assert result.exit_code == 1
+    payload = json.loads(result.output.strip().splitlines()[-1])
+    assert payload["success"] is False
+    assert payload["command"] == "torrents list"
+    assert "GET /torrents/mylist" in payload["endpoint"]
+
+
+def test_the_cli_names_the_failing_command_in_human_mode() -> None:
+    result = runner.invoke(app, ["torrents", "list"], env=_ENV)
+    assert result.exit_code == 1
+    text = strip_ansi(result.output)
+    assert "[torrents list]" in text
+    assert "GET /torrents/mylist" in text
+
+
+def test_the_command_is_read_from_argv_outside_typers_context(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``cli_entry`` runs after typer's context is gone; argv is the record."""
+    from torbox.cli import _invoked_command
+
+    monkeypatch.setattr(sys, "argv", ["torbox", "--json", "torrents", "list"])
+    assert _invoked_command() == "torrents list"
+    monkeypatch.setattr(sys, "argv", ["torbox", "user", "me", "--verbose"])
+    assert _invoked_command() == "user me"
+    monkeypatch.setattr(sys, "argv", ["torbox", "--version"])
+    assert _invoked_command() is None
+    monkeypatch.setattr(
+        sys, "argv", ["torbox", "--api-key", "abc", "--config", "/x.env", "rss", "list"]
+    )
+    assert _invoked_command() == "rss list"

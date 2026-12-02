@@ -26,6 +26,7 @@ from torbox.commands._helpers import (
     confirm_destructive,
     dry_run_guard,
     handle_errors,
+    joined_hash_query,
     print_json_envelope,
     validate_operation,
 )
@@ -314,7 +315,14 @@ def checkcached_hashes(
     hashes: list[str],
     json: bool = typer.Option(False, "--json", "-j", help="Raw JSON output"),
     batch: bool = typer.Option(
-        False, "--batch", help="Use POST for unlimited hash checking"
+        False,
+        "--batch",
+        help="Accepted for compatibility: POST is the default",
+    ),
+    get: bool = typer.Option(
+        False,
+        "--get",
+        help="Send one GET with comma-joined hashes (URL-limited, about 220)",
     ),
     auto_retry: bool = typer.Option(
         False, "--auto-retry", help="Auto-retry on 429 rate limits with backoff"
@@ -322,12 +330,15 @@ def checkcached_hashes(
 ) -> None:
     _set_auto_retry(ctx, auto_retry)
     client = _get_client(ctx)
-    if batch:
-        data: dict[str, Any] = client.post(
-            "/torrents/checkcached", json={"hashes": hashes}
+    # POST by default (#83): one GET query for every hash exceeded httpx's URL
+    # limit at about 1870 hashes and an 8 KiB request line at about 300.
+    if get:
+        data: dict[str, Any] = client.get(
+            "/torrents/checkcached",
+            params={"hash": joined_hash_query(hashes, "torrents checkcached")},
         )
     else:
-        data = client.get("/torrents/checkcached", params={"hash": ",".join(hashes)})
+        data = client.post("/torrents/checkcached", json={"hashes": hashes})
     print_json_envelope(ctx, data, "torrents checkcached", local_json=json)
     if _should_json(ctx, json) or _get_field(ctx):
         return

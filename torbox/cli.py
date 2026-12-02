@@ -51,9 +51,42 @@ def _handle_interrupt(signum: int, frame: Any) -> None:
 signal.signal(signal.SIGINT, _handle_interrupt)
 
 
+# Global options that consume the next argument, so their value is not mistaken
+# for a command name when ``cli_entry`` has to read the command from argv.
+_VALUE_OPTIONS = frozenset(
+    {"--api-key", "-k", "--field", "-f", "--config", "--profile", "-p"}
+)
+
+
+def _invoked_command(argv: list[str] | None = None) -> str | None:
+    """Return the subcommand named on the command line, e.g. ``"torrents list"``.
+
+    ``cli_entry`` runs outside typer's context once an error escapes the
+    command callbacks, so the arguments are the only record left of which
+    operation failed (#80). Global flags may precede the command, and an option
+    that takes a value does not contribute a word.
+    """
+    tokens = list(sys.argv[1:] if argv is None else argv)
+    words: list[str] = []
+    skip_next = False
+    for token in tokens:
+        if skip_next:
+            skip_next = False
+            continue
+        if token in _VALUE_OPTIONS:
+            skip_next = True
+            continue
+        if token.startswith("-"):
+            continue
+        words.append(token)
+        if len(words) == 2:
+            break
+    return " ".join(words) or None
+
+
 def _print_error_json(exc: Exception) -> None:
-    """Print a JSON error payload including the exit_code."""
-    print_error_json(exc)
+    """Print a JSON error payload including the exit_code and the command."""
+    print_error_json(exc, command=_invoked_command())
 
 
 @app.callback()
@@ -211,22 +244,26 @@ def cli_entry() -> None:
     try:
         app()
     except TorBoxError as exc:
+        command = _invoked_command()
+        if command and not exc.command:
+            exc.command = command
         if any(arg in sys.argv for arg in ("--json", "-j")):
             _print_error_json(exc)
         else:
             verbose = any(arg in sys.argv for arg in ("--verbose", "-v"))
-            print_human_error(exc, verbose=verbose)
+            print_human_error(exc, verbose=verbose, command=command)
         sys.exit(exc.exit_code)
     except typer.Exit:
         # Normal typer flow control (e.g. raised by commands, --version,
         # or abort paths) — let it propagate unchanged.
         raise
     except Exception as exc:  # noqa: BLE001 - last-resort error boundary
+        command = _invoked_command()
         if any(arg in sys.argv for arg in ("--json", "-j")):
             _print_error_json(exc)
         else:
             verbose = any(arg in sys.argv for arg in ("--verbose", "-v"))
-            print_human_error(exc, verbose=verbose)
+            print_human_error(exc, verbose=verbose, command=command)
         sys.exit(1)
 
 

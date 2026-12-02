@@ -77,3 +77,43 @@ def test_dependabot_maintains_the_action_pins() -> None:
     config = DEPENDABOT.read_text()
     ecosystem = "package-ecosystem: github-actions"
     assert ecosystem in config.replace("'", "").replace('"', "")
+
+
+def _declared_events(workflow: Path) -> set[str]:
+    """Return the event names declared under the workflow's ``on:`` key."""
+    text = workflow.read_text()
+    block = re.search(r"^on:[ \t]*\n((?:(?:[ \t].*)?\n)+)", text, re.MULTILINE)
+    assert block is not None, f"{workflow.name} has no `on:` block"
+    return {m.group(1) for m in re.finditer(r"^  ([a-z_]+):", block.group(1), re.M)}
+
+
+def test_every_event_named_in_a_job_condition_is_declared() -> None:
+    """Issue #78: a condition on an event the workflow never subscribes to is dead.
+
+    The dependency-audit job was guarded on `schedule` and `workflow_dispatch`
+    while `on:` declared only push and pull_request, so the weekly audit the job
+    exists for never ran and an advisory against an unchanged pin waited for the
+    next commit.
+    """
+    for workflow in WORKFLOWS:
+        text = workflow.read_text()
+        named = set(re.findall(r"github\.event_name\s*==\s*'([a-z_]+)'", text))
+        if not named:
+            continue
+        declared = _declared_events(workflow)
+        missing = named - declared
+        assert not missing, (
+            f"{workflow.name}: a job condition names {sorted(missing)}, which the "
+            f"`on:` block does not declare ({sorted(declared)}); nothing triggers "
+            "that job for those events"
+        )
+
+
+def test_the_dependency_audit_is_scheduled_not_only_push_driven() -> None:
+    """A CVE against an unchanged pin is only caught by a trigger that repeats."""
+    ci = WORKFLOW_DIR / "ci.yml"
+    declared = _declared_events(ci)
+    assert "schedule" in declared, (
+        "ci.yml has no schedule trigger, so a pinned dependency is only audited "
+        "when someone happens to push (issue #78)"
+    )

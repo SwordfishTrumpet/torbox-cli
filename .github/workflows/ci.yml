@@ -5,6 +5,12 @@ on:
     branches: [master]
   pull_request:
     branches: [master]
+  # The dependency-audit job condition names these two events (issue #78):
+  # without them the weekly sweep it was added for never existed, so an
+  # advisory against an unchanged pinned dependency waited for the next push.
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
 
 # Least privilege: the token only needs to read the checkout. Without this the
 # workflow inherits the repository default, which an owner can change later.
@@ -16,7 +22,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        python-version: ["3.10", "3.11", "3.12"]
+        python-version: ["3.11", "3.12", "3.13"]
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
@@ -49,7 +55,7 @@ jobs:
         run: uv run pytest --tb=short --cov=torbox --cov-report=xml --cov-report=term
 
       - name: Upload coverage
-        if: matrix.python-version == '3.12'
+        if: matrix.python-version == '3.13'
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5  # v7
         with:
           files: ./coverage.xml

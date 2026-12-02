@@ -27,6 +27,9 @@ import urllib.request
 from pathlib import Path
 from typing import IO, Any
 
+from packaging.markers import InvalidMarker, Marker
+from packaging.version import InvalidVersion, Version
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PROJECT = "SwordfishTrumpet/torbox-cli"
 RELEASE_BASE_URL = f"https://github.com/{PROJECT}/releases/download"
@@ -101,31 +104,104 @@ def sha256_of_url(url: str) -> str:
     return digest.hexdigest()
 
 
-def _version_key(version: str) -> tuple[int, ...]:
-    parts = re.split(r"[.\-+]", version)
-    return tuple(int(part) if part.isdigit() else 0 for part in parts)
+def _parse_version(version: str) -> Version:
+    """Parse a locked version with PEP 440 ordering (issue #73).
+
+    A digit-only key turned every suffix into 0 and dropped the epoch, so
+    ``1.0.0.dev1`` and ``1.0.0rc1`` tied with ``1.0.0`` and ``1!1.0`` lost to
+    ``2.0``. ``packaging`` is the locked implementation of that ordering.
+    """
+    try:
+        return Version(version)
+    except InvalidVersion as exc:
+        raise SystemExit(
+            f"error: {version!r} is not a PEP 440 version; cannot pick the newest "
+            "locked version of a package"
+        ) from exc
 
 
-def parse_locked_packages(lock_text: str) -> list[tuple[str, str]]:
+def _python_environment(python: str) -> dict[str, str]:
+    """Return the marker environment for a Homebrew ``python@<major>.<minor>``."""
+    parts = python.split(".")
+    full = python if len(parts) >= 3 else f"{python}.0"
+    return {
+        "implementation_name": "cpython",
+        "implementation_version": full,
+        "os_name": "posix",
+        "platform_machine": "x86_64",
+        "platform_python_implementation": "CPython",
+        "platform_release": "",
+        "platform_system": "Linux",
+        "platform_version": "",
+        "python_full_version": full,
+        "python_version": ".".join(parts[:2]),
+        "sys_platform": "linux",
+    }
+
+
+def _resolution_markers(block: str) -> list[str]:
+    """Return the ``resolution-markers`` expressions of one lockfile block."""
+    match = re.search(
+        r"^resolution-markers = \[(.*?)\]", block, re.MULTILINE | re.DOTALL
+    )
+    if match is None:
+        return []
+    return re.findall(r'"([^"]+)"', match.group(1))
+
+
+def _applies_to(markers: list[str], environment: dict[str, str]) -> bool:
+    """True when the block is locked for the interpreter the formula targets."""
+    if not markers:
+        return True
+    for expression in markers:
+        try:
+            if Marker(expression).evaluate(environment):
+                return True
+        except (InvalidMarker, ValueError) as exc:
+            raise SystemExit(
+                f"error: cannot evaluate resolution marker {expression!r}: {exc}"
+            ) from exc
+    return False
+
+
+def parse_locked_packages(
+    lock_text: str, python: str = DEFAULT_PYTHON
+) -> list[tuple[str, str]]:
     """Return ``(name, version)`` for every locked package, newest version per name.
 
     The root project is skipped (it is the formula's subject, not a resource) and
     a dependency locked at several versions for different resolution markers
-    collapses to its highest version, which is the one that applies to the
-    formula's ``python@`` dependency.
+    collapses to the version whose markers admit the formula's ``python@``
+    dependency (issue #74) — the highest of those when several still apply.
     """
-    found: dict[str, str] = {}
+    environment = _python_environment(python)
+    found: dict[str, list[tuple[Version, str, list[str]]]] = {}
     for block in lock_text.split("[[package]]")[1:]:
         if 'source = { editable = "." }' in block:
             continue
-        name = re.search(r'^name = "([^"]+)"', block, re.MULTILINE)
-        version = re.search(r'^version = "([^"]+)"', block, re.MULTILINE)
-        if name is None or version is None:
+        name_match = re.search(r'^name = "([^"]+)"', block, re.MULTILINE)
+        version_match = re.search(r'^version = "([^"]+)"', block, re.MULTILINE)
+        if name_match is None or version_match is None:
             continue
-        existing = found.get(name.group(1))
-        if existing is None or _version_key(version.group(1)) > _version_key(existing):
-            found[name.group(1)] = version.group(1)
-    return sorted(found.items())
+        found.setdefault(name_match.group(1), []).append(
+            (
+                _parse_version(version_match.group(1)),
+                version_match.group(1),
+                _resolution_markers(block),
+            )
+        )
+
+    selected: list[tuple[str, str]] = []
+    for name, entries in found.items():
+        applicable = [entry for entry in entries if _applies_to(entry[2], environment)]
+        if not applicable:
+            markers = "; ".join(sorted({m for entry in entries for m in entry[2]}))
+            raise SystemExit(
+                f"error: no locked version of {name} applies to python {python} "
+                f"(resolution markers: {markers})"
+            )
+        selected.append((name, max(applicable, key=lambda e: e[0])[1]))
+    return sorted(selected)
 
 
 def resource_for(name: str, version: str) -> tuple[str, str]:
@@ -137,6 +213,56 @@ def resource_for(name: str, version: str) -> tuple[str, str]:
     raise SystemExit(f"error: no sdist published for {name} {version}")
 
 
+def _ruby_safe(value: str, field: str) -> str:
+    """Refuse a value that could end a Ruby string or start an interpolation.
+
+    Every value lands inside a double-quoted Ruby literal in the formula, so a
+    stray quote, a newline or ``#{`` would end the string and be evaluated as
+    Ruby when Homebrew loads the formula (issue #75).
+    """
+    if any(bad in value for bad in ('"', "\n", "\r", "#{", "\\")):
+        raise SystemExit(
+            f"error: {field} contains a character unsafe in a formula: {value!r}"
+        )
+    return value
+
+
+def parse_version_argument(value: str) -> str:
+    """Validate ``--version`` as a final PEP 440 release and normalize it."""
+    try:
+        version = Version(value)
+    except InvalidVersion as exc:
+        raise argparse.ArgumentTypeError(f"not a PEP 440 version: {value!r}") from exc
+    if version.pre or version.dev or version.post or version.local or version.epoch:
+        raise argparse.ArgumentTypeError(
+            f"not a final release version: {value!r} (a release artifact is "
+            "published for X.Y.Z only)"
+        )
+    return str(version)
+
+
+def parse_sha256_argument(value: str) -> str:
+    """Validate ``--sha256`` as a hex digest of the sdist."""
+    if re.fullmatch(r"[0-9a-fA-F]{64}", value) is None:
+        raise argparse.ArgumentTypeError(
+            f"not a sha256 hex digest (64 hex characters): {value!r}"
+        )
+    return value.lower()
+
+
+def _is_major_minor(value: str) -> bool:
+    return re.fullmatch(r"[0-9]+\.[0-9]+", value) is not None
+
+
+def parse_python_argument(value: str) -> str:
+    """Validate ``--python`` as a Homebrew ``python@<major>.<minor>`` version."""
+    if not _is_major_minor(value):
+        raise argparse.ArgumentTypeError(
+            f"not a major.minor Python version (e.g. 3.12): {value!r}"
+        )
+    return value
+
+
 def render_formula(
     version: str,
     checksum: str,
@@ -145,14 +271,22 @@ def render_formula(
 ) -> str:
     """Render the formula text for a release."""
     resource_blocks = "\n".join(
-        RESOURCE_TEMPLATE.format(name=name, url=url, sha256=sha)
+        RESOURCE_TEMPLATE.format(
+            name=_ruby_safe(name, f"resource name for {name}"),
+            url=_ruby_safe(url, f"resource url for {name}"),
+            sha256=_ruby_safe(sha, f"resource checksum for {name}"),
+        )
         for name, url, sha in sorted(resources)
     )
+    if not _is_major_minor(python):
+        raise SystemExit(
+            f"error: --python must be a major.minor version (e.g. 3.12): {python!r}"
+        )
     return FORMULA_TEMPLATE.format(
         project=PROJECT,
-        url=sdist_url(version),
-        sha256=checksum,
-        python=python,
+        url=_ruby_safe(sdist_url(version), "sdist url"),
+        sha256=_ruby_safe(checksum, "--sha256"),
+        python=_ruby_safe(python, "--python"),
         resources=resource_blocks,
     )
 
@@ -166,10 +300,16 @@ def build_parser() -> argparse.ArgumentParser:
             "url is known to exist."
         ),
     )
-    parser.add_argument("--version", required=True, help="Package version (e.g. 1.3.1)")
+    parser.add_argument(
+        "--version",
+        required=True,
+        type=parse_version_argument,
+        help="Package version (e.g. 1.3.1)",
+    )
     parser.add_argument(
         "--sha256",
         default=None,
+        type=parse_sha256_argument,
         help="SHA256 of the release sdist (default: download the asset and compute it)",
     )
     parser.add_argument(
@@ -181,6 +321,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--python",
         default=DEFAULT_PYTHON,
+        type=parse_python_argument,
         help=f"Homebrew python formula version (default: {DEFAULT_PYTHON})",
     )
     parser.add_argument(
@@ -197,7 +338,7 @@ def main(argv: list[str] | None = None) -> int:
 
     url = sdist_url(args.version)
     checksum = args.sha256 or sha256_of_url(url)
-    locked = parse_locked_packages(args.lock.read_text(encoding="utf-8"))
+    locked = parse_locked_packages(args.lock.read_text(encoding="utf-8"), args.python)
     if not locked:
         print(f"error: no packages found in {args.lock}", file=sys.stderr)
         return 1

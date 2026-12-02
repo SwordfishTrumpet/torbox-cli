@@ -256,9 +256,15 @@ class TestTorrentsCheckcachedBatch:
         body = json.loads(req.content)
         assert body["hashes"] == ["hash1", "hash2"]
 
-    def test_checkcached_default_uses_get(self, httpx_mock: Any) -> None:
+    def test_checkcached_default_uses_post(self, httpx_mock: Any) -> None:
+        """The default sends the hashes in the body (#83).
+
+        The GET default put every hash in the query string, so a large list
+        exceeded httpx's URL limit or an edge server's 8 KiB request line and
+        the command checked nothing.
+        """
         httpx_mock.add_response(
-            url=f"{DEFAULT_BASE_URL}/torrents/checkcached?hash=hash1%2Chash2",
+            url=f"{DEFAULT_BASE_URL}/torrents/checkcached",
             json={"success": True, "data": {}},
         )
         result = runner.invoke(
@@ -268,7 +274,21 @@ class TestTorrentsCheckcachedBatch:
         )
         assert result.exit_code == 0
         req = httpx_mock.get_requests()[0]
-        assert req.method == "GET"
+        assert req.method == "POST"
+        assert json.loads(req.content)["hashes"] == ["hash1", "hash2"]
+
+    def test_checkcached_get_opt_in_still_works(self, httpx_mock: Any) -> None:
+        httpx_mock.add_response(
+            url=f"{DEFAULT_BASE_URL}/torrents/checkcached?hash=hash1%2Chash2",
+            json={"success": True, "data": {}},
+        )
+        result = runner.invoke(
+            app,
+            ["torrents", "checkcached", "hash1", "hash2", "--get", "--json"],
+            env={"TORBOX_API_KEY": "dummy"},
+        )
+        assert result.exit_code == 0
+        assert httpx_mock.get_requests()[0].method == "GET"
 
 
 class TestUsenetEdit:
@@ -415,13 +435,29 @@ class TestUsenetCheckcached:
 
 class TestWebdlCheckcached:
     def test_checkcached_basic(self, httpx_mock: Any) -> None:
+        """POST by default (#83): the hashes travel in the body, not the URL."""
+        httpx_mock.add_response(
+            url=f"{DEFAULT_BASE_URL}/webdl/checkcached",
+            json={"success": True, "data": {}},
+        )
+        result = runner.invoke(
+            app,
+            ["webdl", "checkcached", "md5hash1", "md5hash2", "--json"],
+            env={"TORBOX_API_KEY": "dummy"},
+        )
+        assert result.exit_code == 0
+        req = httpx_mock.get_requests()[0]
+        assert req.method == "POST"
+        assert json.loads(req.content)["hashes"] == ["md5hash1", "md5hash2"]
+
+    def test_checkcached_get_opt_in_uses_the_query(self, httpx_mock: Any) -> None:
         httpx_mock.add_response(
             url=f"{DEFAULT_BASE_URL}/webdl/checkcached?hash=md5hash1%2Cmd5hash2",
             json={"success": True, "data": {}},
         )
         result = runner.invoke(
             app,
-            ["webdl", "checkcached", "md5hash1", "md5hash2", "--json"],
+            ["webdl", "checkcached", "md5hash1", "md5hash2", "--get", "--json"],
             env={"TORBOX_API_KEY": "dummy"},
         )
         assert result.exit_code == 0

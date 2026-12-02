@@ -1,6 +1,6 @@
 # torbox-cli
 
-[![Python Version](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
+[![Python Version](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Code style: ruff](https://img.shields.io/badge/code%20style-ruff-261230.svg)](https://github.com/astral-sh/ruff)
 [![Typed: mypy](https://img.shields.io/badge/typed-mypy%20--strict-0395DE.svg)](https://mypy-lang.org/)
@@ -54,7 +54,7 @@ The CLI follows a layered design:
 | **Formatters** | Human-readable (rich) and machine-readable (JSON) output | [rich](https://rich.readthedocs.io/) 15.0+ |
 | **Config** | Hierarchical config loading with multi-profile support | [python-dotenv](https://github.com/theskumar/python-dotenv) 1.2+ |
 
-**Runtime requirements:** Python 3.10+
+**Runtime requirements:** Python 3.11+
 
 ---
 
@@ -62,7 +62,7 @@ The CLI follows a layered design:
 
 ### Prerequisites
 
-- Python 3.10 or later
+- Python 3.11 or later
 - A [TorBox](https://torbox.app) account with an API key
 
 ### Installation
@@ -206,11 +206,17 @@ torbox --api-key tb-key torrents list    # Override API key
 torbox --config /path/to/custom.env torrents list  # Custom config file
 ```
 
-`--auto-retry` only adds 429 backoff; timeout retries follow `TORBOX_RETRIES`
-(default 3) either way. Whenever a retry is possible, mutating requests
-(`POST`, `PUT`, `PATCH`, `DELETE`) carry an `X-Idempotency-Key` header that is
-reused across every attempt of one logical operation, so a create, update or
-delete that timed out after the server accepted it is not applied twice.
+`--auto-retry` gives a rate limit its own budget of three backoff retries,
+independent of `TORBOX_RETRIES` (default 3), which bounds only timeout and
+network retries — so it also works with `TORBOX_RETRIES=0`. The wait follows the
+`Retry-After` header in either form (seconds or an HTTP-date) and is capped at
+300 seconds; a longer requested wait is reported rather than slept through.
+Whenever a retry is possible, requests that change server state (`POST`, `PUT`,
+`PATCH`, `DELETE`, plus the GET endpoints `/stream/createstream`,
+`/user/auth/device/start` and `/user/getconfirmation`) carry an
+`X-Idempotency-Key` header that is reused across every attempt of one logical
+operation, so a create, update or delete that timed out after the server
+accepted it is not applied twice.
 
 If `--field` names a path the response does not carry, the command prints
 `null`. A read exits 1, because the field you asked for is not there. A
@@ -259,8 +265,11 @@ torbox torrents edit 42 --name "New Name" --tags "linux,iso"
 # Check if hashes are cached on TorBox
 torbox torrents checkcached hashes a1b2c3d4e5f6a7b8c9d0
 
-# Check multiple hashes via POST (unlimited)
-torbox torrents checkcached hashes hash1 hash2 hash3 --batch
+# Check many hashes: POST is the default and has no URL limit
+torbox torrents checkcached hashes hash1 hash2 hash3
+
+# Force the GET form for a short list (URL-limited to about 220 hashes)
+torbox torrents checkcached hashes hash1 hash2 --get
 
 # Look up torrent metadata by hash or magnet link
 torbox torrents torrentinfo a1b2c3d4e5f6a7b8c9d0
@@ -479,6 +488,21 @@ Run `torbox config doctor` to inspect which auth source is active and what the e
 torbox config doctor          # human-readable output
 torbox config doctor --json   # machine-readable output
 ```
+
+### Error Output
+
+Every failure names the operation and a next step. The JSON envelope (written to
+stderr) carries the same `command` field the success envelope does, plus the
+`endpoint` when the failure came from a request:
+
+```json
+{"success": false, "error": "RateLimitError", "command": "torrents list",
+ "detail": "Rate limited after 1 attempt. Retry after 30s.", "endpoint": "GET /torrents/mylist", "exit_code": 4}
+```
+
+Human output uses the same identity: `❌ Rate limited [torrents list]: …`,
+followed by the recovery that applies. A failed HTTP response reports its status
+or the API's own detail rather than the raw body.
 
 ### Exit Codes
 

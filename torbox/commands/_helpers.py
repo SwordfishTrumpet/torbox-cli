@@ -14,7 +14,7 @@ except ImportError:  # pragma: no cover - older typer re-exports click
     _RuntimeContext = Context  # type: ignore[misc]
 
 from torbox.client import TorBoxClient
-from torbox.exceptions import TorBoxError
+from torbox.exceptions import TorBoxError, ValidationError
 from torbox.formatters import (
     format_envelope,
     print_error_json,
@@ -197,6 +197,29 @@ def confirm_destructive(operation: str, resource: str, id: int, yes: bool) -> bo
     return answer in {"y", "yes"}
 
 
+# Nginx ships `large_client_header_buffers 4 8k` by default and httpx refuses a
+# URL past 65536 bytes, so a GET query has to stay well under 8 KiB to work
+# behind a typical edge (issue #83).
+MAX_HASH_GET_QUERY_BYTES = 8000
+
+
+def joined_hash_query(hashes: list[str], command: str) -> str:
+    """Join hashes for a GET query, refusing one no server will accept (#83).
+
+    The GET form sends every hash in the URL: 35 bytes each, so a large list
+    produced an ``InvalidURL`` from httpx or an HTTP 414 from the edge, and the
+    error named neither the cause nor the fix.
+    """
+    query = ",".join(hashes)
+    if len(query) > MAX_HASH_GET_QUERY_BYTES:
+        raise ValidationError(
+            f"--get with {len(hashes)} hashes builds a {len(query)}-byte query, "
+            f"over the {MAX_HASH_GET_QUERY_BYTES}-byte GET limit; drop --get to "
+            f"send them by POST ({command})"
+        )
+    return query
+
+
 def confirm_bulk_destructive(operation: str, resource: str, yes: bool) -> bool:
     """Prompt for confirmation on bulk destructive operations unless --yes."""
     if operation != "delete" or yes:
@@ -212,9 +235,18 @@ def confirm_bulk_destructive(operation: str, resource: str, yes: bool) -> bool:
     return answer in {"y", "yes"}
 
 
-def _print_error_json(exc: Any) -> None:
-    """Print a JSON error payload including the exit_code."""
-    print_error_json(exc)
+def _print_error_json(exc: Any, command: str | None = None) -> None:
+    """Print a JSON error payload including the exit_code and the command."""
+    print_error_json(exc, command=command)
+
+
+def _command_name(ctx: Context | None) -> str | None:
+    """Return ``"torrents list"`` for the running command, without the binary."""
+    if ctx is None:
+        return None
+    path = str(getattr(ctx, "command_path", "") or "")
+    parts = path.split()
+    return " ".join(parts[1:]) if len(parts) > 1 else None
 
 
 def _command_context(args: tuple[Any, ...], kwargs: dict[str, Any]) -> Context | None:
@@ -243,18 +275,23 @@ def handle_errors(func: Any) -> Any:
         try:
             return func(*args, **kwargs)
         except TorBoxError as exc:
+            # Name the operation that failed (#80): the success envelope has
+            # always carried it, and a bare error left the caller guessing.
+            command = _command_name(ctx)
+            if command and not exc.command:
+                exc.command = command
             # Honor the global --json flag (ctx.obj) or the command's own
             # local --json option (passed as a keyword by typer).
             local_json = bool(kwargs.get("json", False))
             if ctx is not None and (_should_json(ctx, local_json) or _get_field(ctx)):
-                _print_error_json(exc)
+                _print_error_json(exc, command=command)
             else:
                 verbose = (
                     ctx is not None and bool(ctx.obj.get("verbose", False))
                     if ctx and ctx.obj
                     else False
                 )
-                print_human_error(exc, verbose=verbose)
+                print_human_error(exc, verbose=verbose, command=command)
             raise typer.Exit(code=exc.exit_code)
 
     return wrapper
