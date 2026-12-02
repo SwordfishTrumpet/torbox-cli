@@ -117,3 +117,29 @@ def test_comma_separated_arguments_split_on_every_command(httpx_mock: Any) -> No
     )
     assert result.exit_code == 0, result.output
     assert json.loads(httpx_mock.get_requests()[0].content)["hashes"] == ["aa", "bb"]
+
+
+def test_usenet_checkcached_get_refuses_an_oversized_query(httpx_mock: Any) -> None:
+    """Issue #100: usenet's GET opt-in had no guard while the other two did.
+
+    1900 hashes built a 77899-byte query and failed inside httpx with an empty
+    message, and 300 hashes still produced a request line over an 8 KiB edge.
+    """
+    result = runner.invoke(
+        app, ["usenet", "checkcached", *MANY_HASHES, "--get", "--json"], env=_ENV
+    )
+    assert result.exit_code == 1
+    assert httpx_mock.get_requests() == []
+    assert "over the 8000-byte GET limit" in strip_ansi(result.output)
+
+
+def test_usenet_checkcached_defaults_to_post(httpx_mock: Any) -> None:
+    httpx_mock.add_response(
+        url="https://api.torbox.app/v1/api/usenet/checkcached",
+        json={"success": True, "data": []},
+    )
+    result = runner.invoke(app, ["usenet", "checkcached", "aa", "bb", "--json"], env=_ENV)
+    assert result.exit_code == 0, result.output
+    request = httpx_mock.get_requests()[0]
+    assert request.method == "POST"
+    assert json.loads(request.content)["hashes"] == ["aa", "bb"]
