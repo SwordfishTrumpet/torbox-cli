@@ -214,7 +214,12 @@ class TorBoxClient:
 
     @classmethod
     def _rate_limit_message(
-        cls, retry_after: str, attempts: int, auto_retry: bool, budget_spent: bool
+        cls,
+        retry_after: str,
+        attempts: int,
+        auto_retry: bool,
+        budget_spent: bool,
+        wait: float | None = None,
     ) -> str:
         """Describe what happened and what can change it (issue #81).
 
@@ -235,6 +240,14 @@ class TorBoxClient:
                 f"Rate limited after {spent}; the requested wait is longer than "
                 f"the {_MAX_AUTO_RETRY_WAIT_SECONDS:.0f}s that --auto-retry waits "
                 f"through.{when}"
+            )
+        if wait is not None and wait > _MAX_AUTO_RETRY_WAIT_SECONDS:
+            # Recommending a flag that cannot help here sent the user in a
+            # circle: --auto-retry gives up past the same cap (#97).
+            return (
+                f"Rate limited after {spent}.{when} That wait is longer than the "
+                f"{_MAX_AUTO_RETRY_WAIT_SECONDS:.0f}s --auto-retry waits through, so "
+                "wait for the window before retrying."
             )
         return (
             f"Rate limited after {spent}.{when} "
@@ -397,6 +410,7 @@ class TorBoxClient:
                             and not within_budget
                             and (wait is None or wait <= _MAX_AUTO_RETRY_WAIT_SECONDS)
                         ),
+                        wait=wait,
                     )
                 )
 

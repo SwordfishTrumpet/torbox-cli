@@ -353,3 +353,21 @@ def test_the_rate_limit_message_recommends_the_flag_only_when_unused(
     assert len(httpx_mock.get_requests()) == 1
     assert "Use --auto-retry" in message
     assert "after 1 attempt." in message
+
+
+def test_a_wait_past_the_cap_does_not_recommend_auto_retry(httpx_mock: Any) -> None:
+    """Issue #97: the advice named a flag that gives up at the same cap.
+
+    `Retry-After: 3600` without `--auto-retry` printed "Use --auto-retry to
+    enable automatic backoff", and passing it failed with "the requested wait is
+    longer than the 300s that --auto-retry waits through" — a loop.
+    """
+    url = "https://api.torbox.app/v1/api/torrents/mylist"
+    httpx_mock.add_response(url=url, status_code=429, headers={"Retry-After": "3600"})
+    client = TorBoxClient(api_key="dummy", auto_retry=False)
+    with pytest.raises(RateLimitError) as excinfo:
+        client.get("/torrents/mylist")
+    message = str(excinfo.value)
+    assert "Use --auto-retry" not in message
+    assert "3600s" in message
+    assert "wait for the window" in message
