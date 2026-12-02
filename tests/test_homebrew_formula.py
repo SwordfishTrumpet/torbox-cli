@@ -163,17 +163,21 @@ version = "not-a-version!"
 def test_parse_locked_packages_selects_the_version_for_the_requested_python() -> None:
     """Issue #74: a marker duplicate must follow ``--python``, not the maximum.
 
-    The committed lock resolves ``coverage`` to 7.16.2 on Python < 3.11 and to
-    7.17.0 on 3.11+. Asking for 3.10 used to build a formula for a resource the
-    lock does not consider valid for that interpreter.
+    The lock used to resolve ``coverage`` to 7.16.2 below Python 3.11 and to
+    7.17.0 above it, and asking for 3.10 still built a formula around 7.17.0, a
+    version the lock does not consider valid for that interpreter. The fixture
+    carries that shape so the check survives a lock refresh (#84 drops the 3.10
+    resolution entirely).
     """
-    lock_text = LOCKFILE.read_text(encoding="utf-8")
+    lock_text = (REPO_ROOT / "tests" / "fixtures" / "marker_duplicate.lock").read_text(
+        encoding="utf-8"
+    )
     by_python = {
-        python: dict(helper.parse_locked_packages(lock_text, python))["coverage"]
+        python: dict(helper.parse_locked_packages(lock_text, python))["demo"]
         for python in ("3.10", "3.12")
     }
-    assert by_python["3.10"] == "7.16.2"
-    assert by_python["3.12"] == "7.17.0"
+    assert by_python["3.10"] == "1.0.0"
+    assert by_python["3.12"] == "2.0.0"
 
 
 def test_parse_locked_packages_uses_the_cli_python(

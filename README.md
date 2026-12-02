@@ -1,6 +1,6 @@
 # torbox-cli
 
-[![Python Version](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
+[![Python Version](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Code style: ruff](https://img.shields.io/badge/code%20style-ruff-261230.svg)](https://github.com/astral-sh/ruff)
 [![Typed: mypy](https://img.shields.io/badge/typed-mypy%20--strict-0395DE.svg)](https://mypy-lang.org/)
@@ -54,7 +54,7 @@ The CLI follows a layered design:
 | **Formatters** | Human-readable (rich) and machine-readable (JSON) output | [rich](https://rich.readthedocs.io/) 15.0+ |
 | **Config** | Hierarchical config loading with multi-profile support | [python-dotenv](https://github.com/theskumar/python-dotenv) 1.2+ |
 
-**Runtime requirements:** Python 3.10+
+**Runtime requirements:** Python 3.11+
 
 ---
 
@@ -62,7 +62,7 @@ The CLI follows a layered design:
 
 ### Prerequisites
 
-- Python 3.10 or later
+- Python 3.11 or later
 - A [TorBox](https://torbox.app) account with an API key
 
 ### Installation

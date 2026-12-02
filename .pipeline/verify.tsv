@@ -29,3 +29,4 @@
 76	uv sync --frozen && uv run pytest tests/test_release_workflow.py -q --no-cov	0	deployment
 77	uv sync --frozen && uv run pytest tests/test_packaging.py -k pinned -q --no-cov	0	build
 78	uv sync --frozen && uv run pytest tests/test_workflow_pinning.py -q --no-cov	0	build
+84	uv sync --frozen && uv run pytest tests/test_packaging.py -k floor -q --no-cov	0	dependency

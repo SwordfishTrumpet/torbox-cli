@@ -83,3 +83,39 @@ def test_build_backend_requirements_are_exactly_pinned() -> None:
         )
     names = {entry.split("==")[0].lower() for entry in entries}
     assert {"hatchling", "hatch-vcs"} <= names
+
+
+def test_supported_python_floor_follows_upstream_support() -> None:
+    """Issue #84: the declared floor names a runtime that still gets security fixes.
+
+    Python 3.10 reached its end of life on 2026-10-31, but `requires-python`, the
+    classifier, the CI matrix and the README still advertised it, so an install
+    on 3.10 looked supported while the interpreter received no security fixes.
+    """
+    root = Path(__file__).resolve().parent.parent
+    pyproject = (root / "pyproject.toml").read_text(encoding="utf-8")
+    ci = (root / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    readme = (root / "README.md").read_text(encoding="utf-8")
+
+    floor = re.search(r'^requires-python = ">=([0-9.]+)"$', pyproject, re.M)
+    assert floor is not None
+    assert tuple(int(part) for part in floor.group(1).split(".")) >= (3, 11), (
+        f"requires-python is >={floor.group(1)}; Python 3.10 has no upstream "
+        "security support any more (issue #84)"
+    )
+    for name, text in (
+        ("pyproject.toml", pyproject),
+        ("ci.yml", ci),
+        ("README.md", readme),
+    ):
+        assert "3.10" not in text, (
+            f"{name} still advertises or tests Python 3.10, whose security "
+            "support ended 2026-10-31 (issue #84)"
+        )
+
+    matrix = re.search(r"python-version: \[([^\]]+)\]", ci)
+    assert matrix is not None, "ci.yml has no python-version matrix"
+    assert "3.11" in matrix.group(1), (
+        "the CI matrix does not cover the declared floor, so the floor is "
+        "untested (issue #84)"
+    )
