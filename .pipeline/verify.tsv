@@ -47,3 +47,5 @@
 100	uv sync --frozen && uv run pytest tests/test_checkcached_scale.py -k usenet_checkcached -q --no-cov	0	correctness
 105	uv sync --frozen && uv run pytest tests/test_checkcached_scale.py -k encoded -q --no-cov	0	compatibility
 106	uv sync --frozen && uv run pytest tests/test_checkcached_scale.py -k list_format -q --no-cov	0	usability
+96	uv sync --frozen && uv run pytest tests/test_field_config.py -k "survives_the_error or reports_a_config_failure" -q --no-cov	0	usability
+101	uv sync --frozen && uv run pytest tests/test_field_config.py -k field_prints_only -q --no-cov	0	usability

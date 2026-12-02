@@ -546,3 +546,79 @@ def test_a_bad_config_error_does_not_quote_a_key_value(
     with pytest.raises(Exception) as excinfo:
         load_config(config_path=str(config_file), profile="work")
     assert "tb_marker_value" not in str(excinfo.value)
+
+
+def test_config_doctor_survives_the_error_it_is_asked_to_diagnose(
+    monkeypatch: Any, tmp_path: Path
+) -> None:
+    """Issue #96: doctor died with the same error it tells users to diagnose.
+
+    Every command's advice for a configuration failure is `torbox config
+    doctor`, so doctor failing on the same bad value left no way to see which
+    source supplied it.
+    """
+    _clear_torbox_env()
+    monkeypatch.chdir(tmp_path)
+    bad = tmp_path / "bad.env"
+    bad.write_text("TORBOX_TIMEOUT=not_a_number\n", encoding="utf-8")
+    bad.chmod(0o600)
+
+    from typer.testing import CliRunner
+
+    from torbox.cli import app
+
+    result = CliRunner().invoke(app, ["--config", str(bad), "config", "doctor"])
+    assert result.exit_code == 1
+    text = result.output
+    assert "Config Resolution Order" in text, "doctor printed no diagnostic"
+    assert "Custom --config" in text
+    assert "TORBOX_TIMEOUT must be an integer" in text
+    assert "config doctor" in text
+
+
+def test_config_doctor_reports_a_config_failure_as_json(
+    monkeypatch: Any, tmp_path: Path
+) -> None:
+    """A command that exits 1 must not claim success in its envelope (#96)."""
+    _clear_torbox_env()
+    monkeypatch.chdir(tmp_path)
+    bad = tmp_path / "bad.env"
+    bad.write_text("TORBOX_RETRIES=99\n", encoding="utf-8")
+    bad.chmod(0o600)
+
+    from typer.testing import CliRunner
+
+    from torbox.cli import app
+
+    result = CliRunner().invoke(
+        app, ["--config", str(bad), "config", "doctor", "--json"]
+    )
+    assert result.exit_code == 1
+    payload = json.loads(result.output)
+    assert payload["success"] is False
+    assert payload["command"] == "config doctor"
+    assert payload["error"] == "ConfigValidationError"
+    assert "TORBOX_RETRIES" in payload["detail"]
+    assert payload["data"]["sources"][3]["source"].startswith("Custom --config")
+
+
+def test_config_doctor_field_prints_only_the_field(
+    monkeypatch: Any, tmp_path: Path
+) -> None:
+    """Issue #101: `--field` is a machine extraction, and doctor ignored it.
+
+    Every other command returns after printing the extracted value; doctor
+    printed the value and then the human report on the same stream.
+    """
+    _clear_torbox_env()
+    monkeypatch.chdir(tmp_path)
+
+    from typer.testing import CliRunner
+
+    from torbox.cli import app
+
+    result = CliRunner().invoke(
+        app, ["--field", "data.effective.timeout", "config", "doctor"]
+    )
+    assert result.exit_code == 0, result.output
+    assert result.output.strip() == "30"
