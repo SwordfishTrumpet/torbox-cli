@@ -410,16 +410,26 @@ class TorBoxClient:
         if return_raw:
             return resp
         result: dict[str, Any] = resp.json()
+        # A 2xx body that reports success=false is a failure, whatever method
+        # carried it. Only ``_request`` checked this, so the public endpoints
+        # (device-token, general status, hosters) printed the API's error as a
+        # success and exited 0 (#98).
+        if isinstance(result, dict) and result.get("success") is False:
+            error = map_error_code(
+                str(result.get("error", "UNKNOWN_ERROR")),
+                str(result.get("detail", "")),
+            )
+            error.endpoint = f"{method} {endpoint}"
+            raise error
         return result
 
     def _request(self, method: str, endpoint: str, **kwargs: Any) -> dict[str, Any]:
-        """Perform authenticated request and map API-level errors."""
-        data = self._execute(method, endpoint, auth=True, return_raw=False, **kwargs)
-        if not data.get("success", True):
-            raise map_error_code(
-                data.get("error", "UNKNOWN_ERROR"), data.get("detail", "")
-            )
-        return data
+        """Perform authenticated request and map API-level errors.
+
+        The ``success=false`` mapping lives in ``_execute`` so it covers the
+        public and optional-auth paths too (#98).
+        """
+        return self._execute(method, endpoint, auth=True, return_raw=False, **kwargs)
 
     def get(self, endpoint: str, **kwargs: Any) -> dict[str, Any]:
         return self._request("GET", endpoint, **kwargs)

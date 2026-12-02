@@ -147,3 +147,57 @@ def test_the_command_is_read_from_argv_outside_typers_context(
         sys, "argv", ["torbox", "--api-key", "abc", "--config", "/x.env", "rss", "list"]
     )
     assert _invoked_command() == "rss list"
+
+
+def test_a_public_200_that_reports_failure_is_a_failure(httpx_mock: Any) -> None:
+    """Issue #98: only the authenticated path checked `success`.
+
+    The public and optional-auth endpoints returned the API's `success: false`
+    body as a result, so `user auth-device-token` printed "Device auth token
+    retrieved." and exited 0 while the API had answered INVALID_DEVICE.
+    """
+    httpx_mock.add_response(
+        url="https://api.torbox.app/v1/api/general/status",
+        json={"success": False, "error": "DATABASE_ERROR", "detail": "down"},
+    )
+    client = TorBoxClient(api_key=None)
+    with pytest.raises(ServerError) as excinfo:
+        client.public_get("/general/status")
+    assert excinfo.value.exit_code == 3
+    assert excinfo.value.endpoint == "GET /general/status"
+    assert "down" in str(excinfo.value)
+
+
+def test_an_optional_auth_200_that_reports_failure_is_a_failure(
+    httpx_mock: Any,
+) -> None:
+    """The optional-auth path used the same unchecked branch (issue #98)."""
+    httpx_mock.add_response(
+        url="https://api.torbox.app/v1/api/webdl/hosters",
+        json={"success": False, "error": "UNKNOWN_ERROR", "detail": "nope"},
+    )
+    client = TorBoxClient(api_key="dummy")
+    with pytest.raises(ServerError):
+        client.optional_get("/webdl/hosters")
+
+
+def test_the_cli_exits_nonzero_when_a_public_call_reports_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The command must not print a success panel for an API failure (#98)."""
+    import httpx as _httpx
+
+    def _fake_request(self: Any, method: str, url: str, **kwargs: Any) -> Any:
+        request = _httpx.Request(method, url)
+        return _httpx.Response(
+            200,
+            json={"success": False, "error": "DATABASE_ERROR", "detail": "down"},
+            request=request,
+        )
+
+    monkeypatch.setattr(_httpx.Client, "request", _fake_request)
+    result = runner.invoke(app, ["--json", "general", "status"], env=_ENV)
+    assert result.exit_code == 3
+    payload = json.loads(result.stderr)
+    assert payload["success"] is False
+    assert payload["command"] == "general status"
