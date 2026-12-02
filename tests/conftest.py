@@ -108,3 +108,28 @@ def _forbid_real_network() -> Any:
             "Test attempted real network connection(s): "
             f"{made}. Mock the API with httpx_mock."
         )
+
+
+@pytest.fixture(autouse=True)
+def _isolated_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> Any:
+    """Give every test a home directory with no TorBox config in it (#107).
+
+    ``torbox.config`` reads ``~/.config/torbox-cli/config.env`` and
+    ``~/.torbox-cli.env``, so on a machine where the developer uses the CLI the
+    six tests that assert the unauthenticated path loaded the developer's live
+    API key and failed. The documented ``uv run pytest`` therefore only passed
+    on a machine with no configured profile. Each test now gets its own empty
+    home, and the environment cannot supply a key either.
+    """
+    home = tmp_path / "isolated-home"
+    (home / ".config" / "torbox-cli").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    for name in (
+        "TORBOX_API_KEY",
+        "TORBOX_BASE_URL",
+        "TORBOX_TIMEOUT",
+        "TORBOX_RETRIES",
+        "TORBOX_PROFILE",
+    ):
+        monkeypatch.delenv(name, raising=False)

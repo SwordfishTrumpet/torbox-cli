@@ -35,3 +35,4 @@
 81	uv sync --frozen && uv run pytest tests/test_client.py -k "auto_retry_retries_a_429 or auto_retry_budget or recommends_the_flag" -q --no-cov	0	usability
 80	uv sync --frozen && uv run pytest tests/test_error_identity.py -q --no-cov	0	observability
 83	uv sync --frozen && uv run pytest tests/test_checkcached_scale.py -q --no-cov	0	performance
+107	uv sync --frozen && uv run pytest tests/test_improvements.py -k "missing_api_key_warning or auto_retry_flag_exists" -q --no-cov	0	testing
