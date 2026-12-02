@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 from typing import Any, cast
+from urllib.parse import quote
 
 import typer
 from typer import Context
@@ -222,11 +223,15 @@ def joined_hash_query(hashes: list[str], command: str) -> str:
     error named neither the cause nor the fix.
     """
     query = ",".join(hashes)
-    if len(query) > MAX_HASH_GET_QUERY_BYTES:
+    # Measure the query as it goes on the wire: httpx percent-encodes each
+    # comma as `%2C`, so counting the raw separators under-reported a 240-hash
+    # request by more than 500 bytes and it still crossed an 8 KiB limit (#105).
+    encoded = quote(query, safe="")
+    if len(encoded) > MAX_HASH_GET_QUERY_BYTES:
         raise ValidationError(
-            f"--get with {len(hashes)} hashes builds a {len(query)}-byte query, "
-            f"over the {MAX_HASH_GET_QUERY_BYTES}-byte GET limit; drop --get to "
-            f"send them by POST ({command})"
+            f"--get with {len(hashes)} hashes builds a {len(encoded)}-byte "
+            f"encoded query, over the {MAX_HASH_GET_QUERY_BYTES}-byte GET limit; "
+            f"drop --get to send them by POST ({command})"
         )
     return query
 

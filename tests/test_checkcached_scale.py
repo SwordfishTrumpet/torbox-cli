@@ -143,3 +143,38 @@ def test_usenet_checkcached_defaults_to_post(httpx_mock: Any) -> None:
     request = httpx_mock.get_requests()[0]
     assert request.method == "POST"
     assert json.loads(request.content)["hashes"] == ["aa", "bb"]
+
+
+def test_the_get_guard_counts_the_encoded_query(httpx_mock: Any) -> None:
+    """Issue #105: httpx writes each comma as `%2C`, so commas cost 3 bytes.
+
+    The guard measured the raw query, so 240 hashes passed it (7919 raw bytes)
+    and still sent an 8450-byte URL, over the 8192-byte request line an nginx
+    edge accepts by default.
+    """
+    hashes = [f"{index:032x}" for index in range(240)]
+    result = runner.invoke(
+        app, ["webdl", "checkcached", *hashes, "--get", "--json"], env=_ENV
+    )
+    assert httpx_mock.get_requests() == []
+    assert result.exit_code == 1
+    text = strip_ansi(result.output)
+    assert "over the 8000-byte GET limit" in text
+    # The reported size is the encoded one, which is what the server sees.
+    assert "encoded query" in text
+
+
+def test_the_get_guard_still_admits_a_list_that_fits_encoded(httpx_mock: Any) -> None:
+    hashes = [f"{index:032x}" for index in range(100)]
+    httpx_mock.add_response(
+        url=(
+            "https://api.torbox.app/v1/api/webdl/checkcached?hash="
+            + ",".join(hashes)
+        ),
+        json={"success": True, "data": []},
+    )
+    result = runner.invoke(
+        app, ["webdl", "checkcached", *hashes, "--get", "--json"], env=_ENV
+    )
+    assert result.exit_code == 0, result.output
+    assert httpx_mock.get_requests()[0].method == "GET"
