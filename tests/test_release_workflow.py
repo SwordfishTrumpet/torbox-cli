@@ -79,3 +79,26 @@ def test_a_failed_asset_check_deletes_the_release() -> None:
     assert "gh release delete" in after, (
         "a failed asset check leaves the release page live (issue #65)"
     )
+
+
+def test_a_tag_is_not_published_without_a_green_ci_run() -> None:
+    """Issue #104: the release job had no ancestry or status gate.
+
+    `release.yml` published any `v*` tag, and CI does not trigger on tags, so a
+    tag on an untested branch — or on a commit that is not on master at all —
+    reached every user as `releases/latest`.
+    """
+    text = _text()
+    publish_at = text.index("action-gh-release")
+    gate_at = text.index("Require a green CI run")
+    assert gate_at < publish_at, "the CI gate runs after the release is created"
+    gate = text[gate_at:publish_at]
+    assert "merge-base --is-ancestor" in gate, (
+        "nothing checks that the tagged commit is on master (issue #104)"
+    )
+    assert "check-runs" in gate, (
+        "nothing checks that CI passed for the tagged commit (issue #104)"
+    )
+    assert "jq -e 'any(. != \"success\")'" in gate, (
+        "a failed or skipped CI run does not stop the release (issue #104)"
+    )

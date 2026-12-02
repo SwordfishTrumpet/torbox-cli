@@ -54,3 +54,4 @@
 99	uv sync --frozen && uv run pytest tests/test_error_identity.py -k non_json_body -q --no-cov	0	observability
 102	uv sync --frozen && uv run pytest tests/test_error_identity.py -k raw_export -q --no-cov	0	data-integrity
 97	uv sync --frozen && uv run pytest tests/test_client.py -k wait_past_the_cap -q --no-cov	0	usability
+104	uv sync --frozen && uv run pytest tests/test_release_workflow.py -k green_ci_run -q --no-cov	0	deployment

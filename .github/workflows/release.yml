@@ -23,6 +23,32 @@ jobs:
           version: "0.12.19"
           python-version: "3.12"
 
+      # A tag is a request to publish, not a verdict (#104). This job had no
+      # gate at all: a v* tag on a branch CI never accepted, or on a commit that
+      # is not on master, released to every user. CI also does not trigger on
+      # tags, so nothing behind the tag could confirm it.
+      - name: Require a green CI run for this exact commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          git fetch --quiet --no-tags origin master
+          if ! git merge-base --is-ancestor "${GITHUB_SHA}" origin/master; then
+            echo "::error::${GITHUB_REF_NAME} points at a commit outside master"
+            exit 1
+          fi
+          checks=$(gh api \
+            "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/check-runs" \
+            --jq '[.check_runs[] | select(.name | startswith("lint-type-test")) | .conclusion]')
+          if [ "${checks}" = "[]" ]; then
+            echo "::error::no CI suite ran for ${GITHUB_SHA}; refusing to publish"
+            exit 1
+          fi
+          if printf '%s' "${checks}" | jq -e 'any(. != "success")' >/dev/null; then
+            echo "::error::CI did not pass for ${GITHUB_SHA}: ${checks}"
+            exit 1
+          fi
+
       - name: Build wheel and sdist
         run: |
           uv build
