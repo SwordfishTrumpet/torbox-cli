@@ -18,7 +18,9 @@ if [ "${1:-}" = "--all" ]; then
   mapfile -t files < <(git ls-files)
   label="tracked files"
 else
-  mapfile -t files < <(git diff --cached --name-only --diff-filter=ACM)
+  # A rename is a change too: `--diff-filter=ACM` alone skipped a staged
+  # rename to `.env`, so a token moved into a secret-shaped path passed (#92).
+  mapfile -t files < <(git diff --cached --name-only --diff-filter=ACMR)
   label="staged changes"
 fi
 
@@ -46,6 +48,7 @@ patterns=(
   'glpat-[A-Za-z0-9_-]{20,}'                   'GitLab token'
   'xox[baprs]-[A-Za-z0-9-]{20,}'               'Slack token'
   'sk-ant-[A-Za-z0-9_-]{20,}'                  'Anthropic key'
+  'sk-proj-[A-Za-z0-9_-]{20,}'                 'OpenAI project key'
   'sk-[A-Za-z0-9]{32,}'                        'OpenAI-style key'
   'AKIA[0-9A-Z]{16}'                           'AWS access key id'
   'AIza[0-9A-Za-z_-]{35}'                      'Google API key'
@@ -53,17 +56,44 @@ patterns=(
   'tb_[A-Za-z0-9]{32,}'                        'TorBox API key'
 )
 
-for f in "${files[@]}"; do
-  [ -f "$f" ] || continue
+scan_text() {
+  # $1 = name to report, $2 = file holding the text to scan
+  local name=$1 text=$2 i pat desc hits
   for ((i = 0; i < ${#patterns[@]}; i += 2)); do
     pat="${patterns[i]}"
     desc="${patterns[i + 1]}"
-    if hits=$(grep -nEI -- "$pat" "$f" 2>/dev/null); then
-      echo "check_no_secrets: possible $desc in $f:" >&2
+    if hits=$(grep -nEI -- "$pat" "$text" 2>/dev/null); then
+      echo "check_no_secrets: possible $desc in $name:" >&2
       echo "$hits" | sed 's/^/    /' | cut -c1-160 >&2
       status=1
     fi
   done
+}
+
+has_nul_bytes() {
+  # A UTF-16 file is full of NUL bytes, which is why `grep -I` treated it as
+  # binary and skipped it: a token in a UTF-16 file was reported clean (#93).
+  local size stripped
+  size=$(wc -c < "$1")
+  stripped=$(LC_ALL=C tr -d '\000' < "$1" | wc -c)
+  [ "$size" -gt "$stripped" ]
+}
+
+for f in "${files[@]}"; do
+  [ -f "$f" ] || continue
+  if has_nul_bytes "$f"; then
+    # Convert the UTF-16 variants into text and scan that, so the characters
+    # are adjacent again and the patterns can match.
+    for enc in UTF-16 UTF-16LE UTF-16BE; do
+      converted=$(mktemp)
+      if iconv -f "$enc" -t UTF-8 "$f" > "$converted" 2>/dev/null; then
+        scan_text "$f (as $enc)" "$converted"
+      fi
+      rm -f "$converted"
+    done
+    continue
+  fi
+  scan_text "$f" "$f"
 done
 
 if [ $status -ne 0 ]; then

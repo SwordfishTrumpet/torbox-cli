@@ -38,3 +38,6 @@
 107	uv sync --frozen && uv run pytest tests/test_improvements.py -k "missing_api_key_warning or auto_retry_flag_exists" -q --no-cov	0	testing
 90	uv sync --frozen && uv run pytest tests/test_field_config.py -k trailing_comment -q --no-cov	0	security
 108	uv sync --frozen && uv run pytest tests/test_field_config.py -k "percent_sign or quote_a_key_value" -q --no-cov	0	security
+92	uv sync --frozen && uv run pytest tests/test_secret_guard.py -k rename -q --no-cov	0	security
+93	uv sync --frozen && uv run pytest tests/test_secret_guard.py -k utf16 -q --no-cov	0	security
+109	uv sync --frozen && uv run pytest tests/test_secret_guard.py -k openai_project -q --no-cov	0	security
