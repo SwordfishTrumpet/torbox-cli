@@ -5,6 +5,8 @@ from __future__ import annotations
 import sys
 import time
 import uuid
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from typing import Any, Literal, overload
 
 import httpx
@@ -17,6 +19,47 @@ from torbox.exceptions import (
     map_error_code,
     map_http_status,
 )
+
+# The longest wait `--auto-retry` will sit through. A server may ask for a
+# Retry-After far in the future; sleeping that long is not a retry, so the
+# client reports the wait instead of blocking for it.
+_MAX_AUTO_RETRY_WAIT_SECONDS = 300.0
+
+
+def parse_retry_after(value: str) -> float | None:
+    """Return the wait a ``Retry-After`` header asks for, in seconds (issue #82).
+
+    RFC 9110 allows both forms: a number of seconds and an HTTP-date. Only the
+    numeric form was honored, so a date-valued header produced a retry roughly a
+    second into the requested window. ``None`` means the header is absent or
+    unparseable and the caller should fall back to its own backoff.
+    """
+    text = value.strip()
+    if not text:
+        return None
+    if text.isdigit():
+        return float(int(text))
+    try:
+        when = parsedate_to_datetime(text)
+    except (TypeError, ValueError):
+        return None
+    if when is None:
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return max(0.0, (when - datetime.now(timezone.utc)).total_seconds())
+
+
+def describe_retry_after(value: str) -> str:
+    """Render the header for a message without inventing a unit (issue #82).
+
+    A numeric header is seconds, so it reads ``30s``. A date is already a unit
+    of its own: appending ``s`` produced the unreadable ``… 07:28:00 GMTs``.
+    """
+    text = value.strip()
+    if not text:
+        return ""
+    return f"{text}s" if text.isdigit() else text
 
 
 class TorBoxClient:
@@ -221,23 +264,29 @@ class TorBoxClient:
 
             if resp.status_code == 429:
                 retry_after = resp.headers.get("Retry-After", "")
-                if self.auto_retry and attempt < self.retries:
-                    wait = (
-                        int(retry_after)
-                        if retry_after and retry_after.isdigit()
-                        else 2**attempt
-                    )
+                wait = parse_retry_after(retry_after)
+                # A date-valued header is the server naming the end of the
+                # window; a wait past the cap is reported, never slept through
+                # (issue #82).
+                if (
+                    self.auto_retry
+                    and attempt < self.retries
+                    and (wait is None or wait <= _MAX_AUTO_RETRY_WAIT_SECONDS)
+                ):
+                    sleep_for = wait if wait is not None else float(2**attempt)
                     if self.verbose:
                         print(
-                            f"[{method}] {endpoint} -> 429, auto-retrying in {wait}s "
+                            f"[{method}] {endpoint} -> 429, auto-retrying in "
+                            f"{sleep_for:.0f}s "
                             f"(attempt {attempt + 1}/{self.retries + 1})",
                             file=sys.stderr,
                         )
-                    time.sleep(wait)
+                    time.sleep(sleep_for)
                     continue
+                hint = describe_retry_after(retry_after)
                 msg = (
-                    f"Rate limited. Retry after {retry_after}s."
-                    if retry_after
+                    f"Rate limited. Retry after {hint}."
+                    if hint
                     else "Rate limited. Please retry after a while."
                 )
                 raise RateLimitError(msg)

@@ -10,8 +10,9 @@ from unittest.mock import patch
 import httpx
 import pytest
 
+from torbox import client as client_module
 from torbox.client import TorBoxClient
-from torbox.exceptions import ClientError
+from torbox.exceptions import ClientError, RateLimitError
 
 
 def test_rate_limit_warning(httpx_mock: Any, capsys: Any) -> None:
@@ -241,3 +242,53 @@ def test_a_read_only_get_still_carries_no_idempotency_key(httpx_mock: Any) -> No
     assert client._mutates("GET", "/torrents/mylist") is False
     assert client._mutates("GET", "/stream/createstream") is True
     assert client._mutates("POST", "/torrents/createtorrent") is True
+
+
+def test_a_date_valued_retry_after_controls_the_wait(httpx_mock: Any) -> None:
+    """Issue #82: ``Retry-After`` may be an HTTP-date, not only a digit count.
+
+    The client read the header only as seconds, so a date made it retry about a
+    second later, inside the window the server asked for, and the message read
+    ``…07:28:00 GMTs``.
+    """
+    from datetime import datetime, timedelta, timezone
+    from email.utils import format_datetime
+
+    when = datetime.now(timezone.utc) + timedelta(seconds=30)
+    header = format_datetime(when, usegmt=True)
+    assert client_module.parse_retry_after(header) == pytest.approx(30, abs=2)
+
+    url = "https://api.torbox.app/v1/api/torrents/mylist"
+    httpx_mock.add_response(url=url, status_code=429, headers={"Retry-After": header})
+    httpx_mock.add_response(url=url, json={"success": True})
+    client = TorBoxClient(api_key="dummy", auto_retry=True)
+    with patch("torbox.client.time.sleep") as sleep:
+        client.get("/torrents/mylist")
+    sleep.assert_called_once()
+    waited = sleep.call_args.args[0]
+    assert 28 <= waited <= 30, f"waited {waited}s for a 30s window"
+
+
+def test_a_far_future_retry_after_is_reported_not_slept(httpx_mock: Any) -> None:
+    """A wait past the cap is not a retry: report it and stop (issue #82)."""
+    header = "Wed, 21 Oct 2037 07:28:00 GMT"
+    url = "https://api.torbox.app/v1/api/torrents/mylist"
+    httpx_mock.add_response(url=url, status_code=429, headers={"Retry-After": header})
+    client = TorBoxClient(api_key="dummy", auto_retry=True)
+    with patch("torbox.client.time.sleep") as sleep:
+        with pytest.raises(RateLimitError) as excinfo:
+            client.get("/torrents/mylist")
+    sleep.assert_not_called()
+    message = str(excinfo.value)
+    assert header in message
+    assert "GMTs" not in message
+    assert message.endswith(".")
+
+
+def test_a_numeric_retry_after_still_reads_in_seconds(httpx_mock: Any) -> None:
+    """The numeric form keeps its unit and its behavior."""
+    url = "https://api.torbox.app/v1/api/torrents/mylist"
+    httpx_mock.add_response(url=url, status_code=429, headers={"Retry-After": "7"})
+    client = TorBoxClient(api_key="dummy", auto_retry=False)
+    with pytest.raises(RateLimitError, match="Retry after 7s"):
+        client.get("/torrents/mylist")
