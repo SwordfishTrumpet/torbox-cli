@@ -1,5 +1,9 @@
 [build-system]
-requires = ["hatchling", "hatch-vcs"]
+# Pinned by issue #77: the backend derives the version (hatch-vcs) and writes
+# the wheel metadata, so an upstream release could change a published artifact
+# whose commit never moved. Bump these two together with a release, after the
+# build has been exercised.
+requires = ["hatchling==1.33.0", "hatch-vcs==0.5.0"]
 build-backend = "hatchling.build"
 
 [project]
