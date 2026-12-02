@@ -483,3 +483,29 @@ def test_flat_keys_before_the_first_section_still_apply(
         == "work-key"
     )
     _clear_torbox_env()
+
+
+def test_a_section_header_with_a_trailing_comment_is_still_a_section(
+    tmp_path: Any, monkeypatch: Any
+) -> None:
+    """Issue #90: one commented header made the whole file read as flat dotenv.
+
+    The section detector required nothing but whitespace after `]`, while
+    configparser accepts `[work]  # work account`. A file whose only header
+    carried a comment was therefore read with python-dotenv, which ignores
+    headers and keeps the last duplicate key: every profile collapsed onto the
+    last one's API key.
+    """
+    for name in ("TORBOX_API_KEY", "TORBOX_PROFILE"):
+        monkeypatch.delenv(name, raising=False)
+    config_file = tmp_path / "commented.env"
+    config_file.write_text(
+        "[work]  # work account\n"
+        "TORBOX_API_KEY=work-key\n"
+        "[home]  # home account\n"
+        "TORBOX_API_KEY=home-key\n",
+        encoding="utf-8",
+    )
+    config_file.chmod(0o600)
+    cfg = load_config(config_path=str(config_file), profile="work")
+    assert cfg["api_key"] == "work-key"

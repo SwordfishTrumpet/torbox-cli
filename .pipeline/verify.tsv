@@ -36,3 +36,4 @@
 80	uv sync --frozen && uv run pytest tests/test_error_identity.py -q --no-cov	0	observability
 83	uv sync --frozen && uv run pytest tests/test_checkcached_scale.py -q --no-cov	0	performance
 107	uv sync --frozen && uv run pytest tests/test_improvements.py -k "missing_api_key_warning or auto_retry_flag_exists" -q --no-cov	0	testing
+90	uv sync --frozen && uv run pytest tests/test_field_config.py -k trailing_comment -q --no-cov	0	security
