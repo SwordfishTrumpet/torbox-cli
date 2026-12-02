@@ -213,6 +213,56 @@ def resource_for(name: str, version: str) -> tuple[str, str]:
     raise SystemExit(f"error: no sdist published for {name} {version}")
 
 
+def _ruby_safe(value: str, field: str) -> str:
+    """Refuse a value that could end a Ruby string or start an interpolation.
+
+    Every value lands inside a double-quoted Ruby literal in the formula, so a
+    stray quote, a newline or ``#{`` would end the string and be evaluated as
+    Ruby when Homebrew loads the formula (issue #75).
+    """
+    if any(bad in value for bad in ('"', "\n", "\r", "#{", "\\")):
+        raise SystemExit(
+            f"error: {field} contains a character unsafe in a formula: {value!r}"
+        )
+    return value
+
+
+def parse_version_argument(value: str) -> str:
+    """Validate ``--version`` as a final PEP 440 release and normalize it."""
+    try:
+        version = Version(value)
+    except InvalidVersion as exc:
+        raise argparse.ArgumentTypeError(f"not a PEP 440 version: {value!r}") from exc
+    if version.pre or version.dev or version.post or version.local or version.epoch:
+        raise argparse.ArgumentTypeError(
+            f"not a final release version: {value!r} (a release artifact is "
+            "published for X.Y.Z only)"
+        )
+    return str(version)
+
+
+def parse_sha256_argument(value: str) -> str:
+    """Validate ``--sha256`` as a hex digest of the sdist."""
+    if re.fullmatch(r"[0-9a-fA-F]{64}", value) is None:
+        raise argparse.ArgumentTypeError(
+            f"not a sha256 hex digest (64 hex characters): {value!r}"
+        )
+    return value.lower()
+
+
+def _is_major_minor(value: str) -> bool:
+    return re.fullmatch(r"[0-9]+\.[0-9]+", value) is not None
+
+
+def parse_python_argument(value: str) -> str:
+    """Validate ``--python`` as a Homebrew ``python@<major>.<minor>`` version."""
+    if not _is_major_minor(value):
+        raise argparse.ArgumentTypeError(
+            f"not a major.minor Python version (e.g. 3.12): {value!r}"
+        )
+    return value
+
+
 def render_formula(
     version: str,
     checksum: str,
@@ -221,14 +271,22 @@ def render_formula(
 ) -> str:
     """Render the formula text for a release."""
     resource_blocks = "\n".join(
-        RESOURCE_TEMPLATE.format(name=name, url=url, sha256=sha)
+        RESOURCE_TEMPLATE.format(
+            name=_ruby_safe(name, f"resource name for {name}"),
+            url=_ruby_safe(url, f"resource url for {name}"),
+            sha256=_ruby_safe(sha, f"resource checksum for {name}"),
+        )
         for name, url, sha in sorted(resources)
     )
+    if not _is_major_minor(python):
+        raise SystemExit(
+            f"error: --python must be a major.minor version (e.g. 3.12): {python!r}"
+        )
     return FORMULA_TEMPLATE.format(
         project=PROJECT,
-        url=sdist_url(version),
-        sha256=checksum,
-        python=python,
+        url=_ruby_safe(sdist_url(version), "sdist url"),
+        sha256=_ruby_safe(checksum, "--sha256"),
+        python=_ruby_safe(python, "--python"),
         resources=resource_blocks,
     )
 
@@ -242,10 +300,16 @@ def build_parser() -> argparse.ArgumentParser:
             "url is known to exist."
         ),
     )
-    parser.add_argument("--version", required=True, help="Package version (e.g. 1.3.1)")
+    parser.add_argument(
+        "--version",
+        required=True,
+        type=parse_version_argument,
+        help="Package version (e.g. 1.3.1)",
+    )
     parser.add_argument(
         "--sha256",
         default=None,
+        type=parse_sha256_argument,
         help="SHA256 of the release sdist (default: download the asset and compute it)",
     )
     parser.add_argument(
@@ -257,6 +321,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--python",
         default=DEFAULT_PYTHON,
+        type=parse_python_argument,
         help=f"Homebrew python formula version (default: {DEFAULT_PYTHON})",
     )
     parser.add_argument(

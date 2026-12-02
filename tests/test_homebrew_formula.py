@@ -210,6 +210,63 @@ resolution-markers = [
         helper.parse_locked_packages(lock_text, "3.10")
 
 
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--version", ""],
+        ["--version", "not a version"],
+        ["--version", "1.6.0rc1"],
+        ["--version", "1.6.0.post1"],
+        ["--version", "1!1.6.0"],
+        ["--version", "1.6.0", "--sha256", "not-a-sha"],
+        ["--version", "1.6.0", "--sha256", "a" * 63],
+        ["--version", "1.6.0", "--python", ""],
+        ["--version", "1.6.0", "--python", '3.12"\nsystem("id")'],
+        ["--version", "1.6.0", "--python", "three.twelve"],
+    ],
+)
+def test_main_rejects_unsafe_or_impossible_values(argv: list[str]) -> None:
+    """Issue #75: every value reaches the Ruby template, so validate at the CLI.
+
+    The probe drove the real parser: an empty version, a non-checksum sha256 and
+    an empty ``--python`` were all emitted verbatim, and a value carrying a
+    quote and a newline closed the Ruby string.
+    """
+    with pytest.raises(SystemExit) as excinfo:
+        helper.main(argv)
+    assert excinfo.value.code == 2
+
+
+def test_render_formula_refuses_a_value_that_ends_the_ruby_string() -> None:
+    """A resource value from PyPI metadata is validated too, not only argv."""
+    with pytest.raises(SystemExit, match="unsafe in a formula"):
+        helper.render_formula(
+            "1.6.0",
+            "a" * 64,
+            [("typer", 'https://files.example/typer"\nsystem("id")', "b" * 64)],
+        )
+
+
+def test_main_normalizes_a_valid_version_and_checksum(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``v1.6.0`` is the same release as ``1.6.0``; the digest is case-folded."""
+    monkeypatch.setattr(helper, "sha256_of_url", lambda url: "a" * 64)
+    monkeypatch.setattr(helper, "resource_for", lambda name, version: ("u", "s"))
+    lock = REPO_ROOT / "tests" / "fixtures" / "marker_duplicate.lock"
+    argv = [
+        "--version",
+        "v1.6.0",
+        "--sha256",
+        "A" * 64,
+        "--lock",
+        str(lock),
+    ]
+    args = helper.build_parser().parse_args(argv)
+    assert args.version == "1.6.0"
+    assert args.sha256 == "a" * 64
+
+
 def test_resource_for_prefers_the_sdist(monkeypatch: pytest.MonkeyPatch) -> None:
     """A resource points at the sdist, whose digest is published by PyPI."""
     monkeypatch.setattr(
