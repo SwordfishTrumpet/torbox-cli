@@ -50,6 +50,11 @@ def parse_retry_after(value: str) -> float | None:
     return max(0.0, (when - datetime.now(timezone.utc)).total_seconds())
 
 
+def _attempt_count(count: int) -> str:
+    """Render an attempt count with a readable plural (issue #81)."""
+    return f"{count} attempt" if count == 1 else f"{count} attempts"
+
+
 def describe_retry_after(value: str) -> str:
     """Render the header for a message without inventing a unit (issue #82).
 
@@ -86,6 +91,9 @@ class TorBoxClient:
     )
     # The methods that mutate by HTTP semantics.
     _MUTATING_METHODS: frozenset[str] = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+    # How many times ``--auto-retry`` re-attempts one 429 before giving up. Its
+    # own budget, so it works with ``TORBOX_RETRIES=0`` (issue #81).
+    _AUTO_RETRY_MAX_ATTEMPTS = 3
     # Defense in depth: never keep more than this many timestamps per
     # endpoint even if a client runs for weeks (e.g. the monitor TUI polls
     # several endpoints once per second).
@@ -149,6 +157,35 @@ class TorBoxClient:
         """
         return method.upper() in self._MUTATING_METHODS or (
             endpoint in self._MUTATING_SAFE_ENDPOINTS
+        )
+
+    @classmethod
+    def _rate_limit_message(
+        cls, retry_after: str, attempts: int, auto_retry: bool, budget_spent: bool
+    ) -> str:
+        """Describe what happened and what can change it (issue #81).
+
+        The old message recommended ``--auto-retry`` even to a caller that had
+        passed it, and named no attempt count.
+        """
+        hint = describe_retry_after(retry_after)
+        spent = _attempt_count(attempts)
+        when = f" Retry after {hint}." if hint else " Please retry after a while."
+        if budget_spent:
+            return (
+                f"Rate limited after {spent}: the --auto-retry budget of "
+                f"{cls._AUTO_RETRY_MAX_ATTEMPTS} rate-limit retries is "
+                f"spent.{when}"
+            )
+        if auto_retry:
+            return (
+                f"Rate limited after {spent}; the requested wait is longer than "
+                f"the {_MAX_AUTO_RETRY_WAIT_SECONDS:.0f}s that --auto-retry waits "
+                f"through.{when}"
+            )
+        return (
+            f"Rate limited after {spent}.{when} "
+            "Use --auto-retry to enable automatic backoff."
         )
 
     @overload
@@ -220,7 +257,7 @@ class TorBoxClient:
         # A GET that creates state counts as mutating here (#79): stream token
         # creation, device-auth start and confirmation codes are all GETs, and
         # a retried one without a key left the first token or code orphaned.
-        if self._mutates(method, endpoint) and self.retries > 0:
+        if self._mutates(method, endpoint) and (self.retries > 0 or self.auto_retry):
             idempotency_key = str(uuid.uuid4())
             headers = {**headers, "X-Idempotency-Key": idempotency_key}
             if self.verbose:
@@ -232,11 +269,19 @@ class TorBoxClient:
         start = time.perf_counter()
         last_exception: Exception | None = None
         resp: httpx.Response | None = None
-        for attempt in range(self.retries + 1):
+        # Two independent budgets: transport retries follow ``TORBOX_RETRIES``
+        # and 429 backoff follows ``--auto-retry``. Sharing one counter meant
+        # ``TORBOX_RETRIES=0`` turned ``--auto-retry`` into a no-op while the
+        # error still recommended the flag (issue #81).
+        transport_attempts = 0
+        rate_limit_attempts = 0
+        total_attempts = 0
+        while True:
             # Each attempt starts with no response: a 429 that is auto-retried
             # must not leave its response behind for the next attempt, or a
             # timeout after it would be reported as a rate limit (#55).
             resp = None
+            total_attempts += 1
             if self.verbose:
                 self._check_rate_limit_warning(method, endpoint)
             try:
@@ -251,14 +296,15 @@ class TorBoxClient:
                 httpx.RemoteProtocolError,
             ) as exc:
                 last_exception = exc
-                if attempt < self.retries:
+                if transport_attempts < self.retries:
                     if self.verbose:
                         print(
                             f"[{method}] {endpoint} -> timeout/network error "
-                            f"(attempt {attempt + 1}/{self.retries + 1})",
+                            f"(attempt {total_attempts}/{self.retries + 1})",
                             file=sys.stderr,
                         )
-                    time.sleep(0.5 * (2**attempt))  # exponential backoff
+                    time.sleep(0.5 * (2**transport_attempts))  # exponential backoff
+                    transport_attempts += 1
                     continue
                 break
 
@@ -268,28 +314,38 @@ class TorBoxClient:
                 # A date-valued header is the server naming the end of the
                 # window; a wait past the cap is reported, never slept through
                 # (issue #82).
+                within_budget = rate_limit_attempts < self._AUTO_RETRY_MAX_ATTEMPTS
                 if (
                     self.auto_retry
-                    and attempt < self.retries
+                    and within_budget
                     and (wait is None or wait <= _MAX_AUTO_RETRY_WAIT_SECONDS)
                 ):
-                    sleep_for = wait if wait is not None else float(2**attempt)
+                    sleep_for = (
+                        wait if wait is not None else float(2**rate_limit_attempts)
+                    )
                     if self.verbose:
                         print(
                             f"[{method}] {endpoint} -> 429, auto-retrying in "
                             f"{sleep_for:.0f}s "
-                            f"(attempt {attempt + 1}/{self.retries + 1})",
+                            f"(rate-limit attempt {rate_limit_attempts + 1}"
+                            f"/{self._AUTO_RETRY_MAX_ATTEMPTS})",
                             file=sys.stderr,
                         )
                     time.sleep(sleep_for)
+                    rate_limit_attempts += 1
                     continue
-                hint = describe_retry_after(retry_after)
-                msg = (
-                    f"Rate limited. Retry after {hint}."
-                    if hint
-                    else "Rate limited. Please retry after a while."
+                raise RateLimitError(
+                    self._rate_limit_message(
+                        retry_after=retry_after,
+                        attempts=total_attempts,
+                        auto_retry=self.auto_retry,
+                        budget_spent=(
+                            self.auto_retry
+                            and not within_budget
+                            and (wait is None or wait <= _MAX_AUTO_RETRY_WAIT_SECONDS)
+                        ),
+                    )
                 )
-                raise RateLimitError(msg)
 
             break  # success or non-429 non-timeout status
 
@@ -312,7 +368,7 @@ class TorBoxClient:
 
         if resp is None and last_exception is not None:
             raise ClientError(
-                f"Request failed after {self.retries + 1} attempts: {last_exception}"
+                f"Request failed after {total_attempts} attempts: {last_exception}"
             )
 
         assert resp is not None

@@ -188,9 +188,13 @@ def print_human_error(exc: Exception, verbose: bool = False) -> None:
         action = "Verify the ID exists and you have access to it."
     elif isinstance(exc, RateLimitError):
         label = "❌ Rate limited"
-        action = (
-            "Wait a moment and retry. Use --auto-retry to enable automatic backoff."
-        )
+        # The client's message already names the attempts and, when the caller
+        # did not pass --auto-retry, recommends it (#81). Adding the same advice
+        # again told a caller to use a flag it had just used.
+        if "--auto-retry" not in str(exc):
+            action = (
+                "Wait a moment and retry. Use --auto-retry to enable automatic backoff."
+            )
     elif isinstance(exc, PlanRestrictedError):
         label = "❌ Plan restricted"
         action = "Upgrade your TorBox plan or check usage limits."

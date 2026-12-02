@@ -206,11 +206,17 @@ torbox --api-key tb-key torrents list    # Override API key
 torbox --config /path/to/custom.env torrents list  # Custom config file
 ```
 
-`--auto-retry` only adds 429 backoff; timeout retries follow `TORBOX_RETRIES`
-(default 3) either way. Whenever a retry is possible, mutating requests
-(`POST`, `PUT`, `PATCH`, `DELETE`) carry an `X-Idempotency-Key` header that is
-reused across every attempt of one logical operation, so a create, update or
-delete that timed out after the server accepted it is not applied twice.
+`--auto-retry` gives a rate limit its own budget of three backoff retries,
+independent of `TORBOX_RETRIES` (default 3), which bounds only timeout and
+network retries — so it also works with `TORBOX_RETRIES=0`. The wait follows the
+`Retry-After` header in either form (seconds or an HTTP-date) and is capped at
+300 seconds; a longer requested wait is reported rather than slept through.
+Whenever a retry is possible, requests that change server state (`POST`, `PUT`,
+`PATCH`, `DELETE`, plus the GET endpoints `/stream/createstream`,
+`/user/auth/device/start` and `/user/getconfirmation`) carry an
+`X-Idempotency-Key` header that is reused across every attempt of one logical
+operation, so a create, update or delete that timed out after the server
+accepted it is not applied twice.
 
 If `--field` names a path the response does not carry, the command prints
 `null`. A read exits 1, because the field you asked for is not there. A

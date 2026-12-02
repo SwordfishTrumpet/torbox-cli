@@ -91,13 +91,16 @@ def test_timeout_after_rate_limit_retry_is_not_reported_as_rate_limited(
     """
     url = "https://api.torbox.app/v1/api/torrents/mylist"
     httpx_mock.add_response(url=url, status_code=429, headers={"Retry-After": "0"})
+    # The 429 retry has its own budget (#81), so ``retries = 1`` still allows
+    # one transport retry after it: three requests in total.
+    httpx_mock.add_exception(httpx.ReadTimeout("timed out"))
     httpx_mock.add_exception(httpx.ReadTimeout("timed out"))
     client = TorBoxClient(api_key="dummy", auto_retry=True)
     client.retries = 1
     with patch("torbox.client.time.sleep"):
-        with pytest.raises(ClientError, match="Request failed after 2 attempts"):
+        with pytest.raises(ClientError, match="Request failed after 3 attempts"):
             client.get("/torrents/mylist")
-    assert len(httpx_mock.get_requests()) == 2
+    assert len(httpx_mock.get_requests()) == 3
 
 
 def test_no_idempotency_key_when_retries_disabled(httpx_mock: Any) -> None:
@@ -292,3 +295,61 @@ def test_a_numeric_retry_after_still_reads_in_seconds(httpx_mock: Any) -> None:
     client = TorBoxClient(api_key="dummy", auto_retry=False)
     with pytest.raises(RateLimitError, match="Retry after 7s"):
         client.get("/torrents/mylist")
+
+
+def test_auto_retry_retries_a_429_even_with_retries_disabled(
+    httpx_mock: Any,
+) -> None:
+    """Issue #81: ``--auto-retry`` used to be a no-op with ``TORBOX_RETRIES=0``.
+
+    The 429 backoff shared the transport retry counter, so a valid
+    ``TORBOX_RETRIES=0`` bounded it to zero retries while the error still told
+    the caller to use the flag it had passed.
+    """
+    url = "https://api.torbox.app/v1/api/torrents/mylist"
+    httpx_mock.add_response(url=url, status_code=429, headers={"Retry-After": "1"})
+    httpx_mock.add_response(url=url, json={"success": True, "data": []})
+    client = TorBoxClient(api_key="dummy", auto_retry=True)
+    client.retries = 0
+    with patch("torbox.client.time.sleep"):
+        client.get("/torrents/mylist")
+    assert len(httpx_mock.get_requests()) == 2
+
+
+def test_the_auto_retry_budget_is_bounded_and_named(httpx_mock: Any) -> None:
+    """The rate-limit budget is finite and the error says how many were spent."""
+    url = "https://api.torbox.app/v1/api/torrents/mylist"
+    httpx_mock.add_response(
+        url=url,
+        status_code=429,
+        headers={"Retry-After": "1"},
+        is_reusable=True,
+    )
+    client = TorBoxClient(api_key="dummy", auto_retry=True)
+    client.retries = 0
+    with patch("torbox.client.time.sleep"):
+        with pytest.raises(RateLimitError) as excinfo:
+            client.get("/torrents/mylist")
+    attempts = client._AUTO_RETRY_MAX_ATTEMPTS + 1
+    assert len(httpx_mock.get_requests()) == attempts
+    message = str(excinfo.value)
+    assert f"after {attempts} attempts" in message
+    assert str(client._AUTO_RETRY_MAX_ATTEMPTS) in message
+    assert "Use --auto-retry" not in message, (
+        "the message recommends the flag the caller already passed (issue #81)"
+    )
+
+
+def test_the_rate_limit_message_recommends_the_flag_only_when_unused(
+    httpx_mock: Any,
+) -> None:
+    """Without ``--auto-retry`` the recommendation is the right next step."""
+    url = "https://api.torbox.app/v1/api/torrents/mylist"
+    httpx_mock.add_response(url=url, status_code=429, headers={"Retry-After": "5"})
+    client = TorBoxClient(api_key="dummy", auto_retry=False)
+    with pytest.raises(RateLimitError) as excinfo:
+        client.get("/torrents/mylist")
+    message = str(excinfo.value)
+    assert len(httpx_mock.get_requests()) == 1
+    assert "Use --auto-retry" in message
+    assert "after 1 attempt." in message
