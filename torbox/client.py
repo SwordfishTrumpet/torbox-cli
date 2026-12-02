@@ -50,6 +50,17 @@ def parse_retry_after(value: str) -> float | None:
     return max(0.0, (when - datetime.now(timezone.utc)).total_seconds())
 
 
+def _content_type(response: httpx.Response) -> str:
+    """Return the response's media type, or a placeholder when it has none."""
+    return str(response.headers.get("content-type", "no content-type"))
+
+
+def _excerpt(response: httpx.Response, limit: int = 120) -> str:
+    """Return a short, single-line excerpt of a response body."""
+    text = " ".join((response.text or "").split())
+    return text[:limit] if text else "<empty>"
+
+
 def _error_detail(response: httpx.Response) -> str:
     """Return a short diagnostic for a failed response (issue #80).
 
@@ -409,7 +420,18 @@ class TorBoxClient:
             raise error
         if return_raw:
             return resp
-        result: dict[str, Any] = resp.json()
+        try:
+            result: dict[str, Any] = resp.json()
+        except ValueError as exc:
+            # A 2xx with a body that is not JSON (an intercepted maintenance
+            # page, a proxy error) surfaced as a bare JSONDecodeError with no
+            # endpoint and no recovery (#99).
+            error = ClientError(
+                f"{method} {endpoint} returned HTTP {resp.status_code} with a "
+                f"non-JSON body ({_content_type(resp)}): {_excerpt(resp)}"
+            )
+            error.endpoint = f"{method} {endpoint}"
+            raise error from exc
         # A 2xx body that reports success=false is a failure, whatever method
         # carried it. Only ``_request`` checked this, so the public endpoints
         # (device-token, general status, hosters) printed the API's error as a

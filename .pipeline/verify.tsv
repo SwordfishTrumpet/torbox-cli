@@ -51,3 +51,4 @@
 101	uv sync --frozen && uv run pytest tests/test_field_config.py -k field_prints_only -q --no-cov	0	usability
 103	uv sync --frozen && uv run pytest tests/test_monitor.py -k non_positive_interval -q --no-cov	0	correctness
 98	uv sync --frozen && uv run pytest tests/test_error_identity.py -k reports_failure -q --no-cov	0	usability
+99	uv sync --frozen && uv run pytest tests/test_error_identity.py -k non_json_body -q --no-cov	0	observability
