@@ -4,11 +4,18 @@ from __future__ import annotations
 
 
 class TorBoxError(Exception):
-    """Base exception for all TorBox CLI errors."""
+    """Base exception for all TorBox CLI errors.
+
+    ``command`` and ``endpoint`` name the operation that failed so a person or
+    a script reading the error can tell what to change (issue #80). The client
+    fills ``endpoint``; the CLI layer fills ``command``.
+    """
 
     def __init__(self, message: str, exit_code: int = 1) -> None:
         super().__init__(message)
         self.exit_code = exit_code
+        self.command: str | None = None
+        self.endpoint: str | None = None
 
 
 class AuthenticationError(TorBoxError):

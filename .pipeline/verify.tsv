@@ -33,3 +33,4 @@
 79	uv sync --frozen && uv run pytest tests/test_client.py -k "state_creating_get or read_only_get" -q --no-cov	0	reliability
 82	uv sync --frozen && uv run pytest tests/test_client.py -k "date_valued_retry_after or far_future_retry_after or numeric_retry_after" -q --no-cov	0	reliability
 81	uv sync --frozen && uv run pytest tests/test_client.py -k "auto_retry_retries_a_429 or auto_retry_budget or recommends_the_flag" -q --no-cov	0	usability
+80	uv sync --frozen && uv run pytest tests/test_error_identity.py -q --no-cov	0	observability

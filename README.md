@@ -486,6 +486,21 @@ torbox config doctor          # human-readable output
 torbox config doctor --json   # machine-readable output
 ```
 
+### Error Output
+
+Every failure names the operation and a next step. The JSON envelope (written to
+stderr) carries the same `command` field the success envelope does, plus the
+`endpoint` when the failure came from a request:
+
+```json
+{"success": false, "error": "RateLimitError", "command": "torrents list",
+ "detail": "Rate limited after 1 attempt. Retry after 30s.", "endpoint": "GET /torrents/mylist", "exit_code": 4}
+```
+
+Human output uses the same identity: `❌ Rate limited [torrents list]: …`,
+followed by the recovery that applies. A failed HTTP response reports its status
+or the API's own detail rather than the raw body.
+
 ### Exit Codes
 
 | Exit Code | Meaning |

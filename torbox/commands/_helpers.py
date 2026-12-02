@@ -212,9 +212,18 @@ def confirm_bulk_destructive(operation: str, resource: str, yes: bool) -> bool:
     return answer in {"y", "yes"}
 
 
-def _print_error_json(exc: Any) -> None:
-    """Print a JSON error payload including the exit_code."""
-    print_error_json(exc)
+def _print_error_json(exc: Any, command: str | None = None) -> None:
+    """Print a JSON error payload including the exit_code and the command."""
+    print_error_json(exc, command=command)
+
+
+def _command_name(ctx: Context | None) -> str | None:
+    """Return ``"torrents list"`` for the running command, without the binary."""
+    if ctx is None:
+        return None
+    path = str(getattr(ctx, "command_path", "") or "")
+    parts = path.split()
+    return " ".join(parts[1:]) if len(parts) > 1 else None
 
 
 def _command_context(args: tuple[Any, ...], kwargs: dict[str, Any]) -> Context | None:
@@ -243,18 +252,23 @@ def handle_errors(func: Any) -> Any:
         try:
             return func(*args, **kwargs)
         except TorBoxError as exc:
+            # Name the operation that failed (#80): the success envelope has
+            # always carried it, and a bare error left the caller guessing.
+            command = _command_name(ctx)
+            if command and not exc.command:
+                exc.command = command
             # Honor the global --json flag (ctx.obj) or the command's own
             # local --json option (passed as a keyword by typer).
             local_json = bool(kwargs.get("json", False))
             if ctx is not None and (_should_json(ctx, local_json) or _get_field(ctx)):
-                _print_error_json(exc)
+                _print_error_json(exc, command=command)
             else:
                 verbose = (
                     ctx is not None and bool(ctx.obj.get("verbose", False))
                     if ctx and ctx.obj
                     else False
                 )
-                print_human_error(exc, verbose=verbose)
+                print_human_error(exc, verbose=verbose, command=command)
             raise typer.Exit(code=exc.exit_code)
 
     return wrapper

@@ -50,6 +50,28 @@ def parse_retry_after(value: str) -> float | None:
     return max(0.0, (when - datetime.now(timezone.utc)).total_seconds())
 
 
+def _error_detail(response: httpx.Response) -> str:
+    """Return a short diagnostic for a failed response (issue #80).
+
+    The raw body used to be passed through, so a 500 that answers with an HTML
+    error page replaced the API diagnostic with markup.
+    """
+    try:
+        payload = response.json()
+    except ValueError:
+        payload = None
+    if isinstance(payload, dict):
+        for key in ("detail", "error", "message"):
+            value = payload.get(key)
+            if isinstance(value, str) and value.strip():
+                return " ".join(value.split())[:300]
+    text = (response.text or "").strip()
+    reason = response.reason_phrase or f"HTTP {response.status_code}"
+    if not text or text.startswith("<"):
+        return reason
+    return " ".join(text.splitlines()[0].split())[:300]
+
+
 def _attempt_count(count: int) -> str:
     """Render an attempt count with a readable plural (issue #81)."""
     return f"{count} attempt" if count == 1 else f"{count} attempts"
@@ -367,9 +389,12 @@ class TorBoxClient:
                 )
 
         if resp is None and last_exception is not None:
-            raise ClientError(
-                f"Request failed after {total_attempts} attempts: {last_exception}"
+            network_error = ClientError(
+                f"Request failed after {total_attempts} attempts: "
+                f"{method} {endpoint} -> {last_exception}"
             )
+            network_error.endpoint = f"{method} {endpoint}"
+            raise network_error
 
         assert resp is not None
 
@@ -379,7 +404,9 @@ class TorBoxClient:
         # 4xx status has been observed, and treating every 4xx body as
         # authoritative would risk masking auth and not-found errors.
         if not resp.is_success:
-            raise map_http_status(resp.status_code, resp.text)
+            error = map_http_status(resp.status_code, _error_detail(resp))
+            error.endpoint = f"{method} {endpoint}"
+            raise error
         if return_raw:
             return resp
         result: dict[str, Any] = resp.json()
